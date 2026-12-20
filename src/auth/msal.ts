@@ -21,6 +21,57 @@ export const configuredRedirectOrigin = configuredRedirectUri
   : '';
 export const msalAuthority = 'https://login.microsoftonline.com/organizations';
 
+/**
+ * Only redirect canonical aliases (e.g. `www.` or `http:` -> `https:`) to `configuredOrigin`.
+ * Never redirect preview deployments (`*.vercel.app`) or local dev servers away to production.
+ */
+export function shouldRedirectToConfiguredOrigin(
+  currentOrigin: string,
+  configuredOrigin: string,
+): boolean {
+  if (!configuredOrigin || !currentOrigin || currentOrigin === configuredOrigin) {
+    return false;
+  }
+
+  let currentUrl: URL;
+  let configuredUrl: URL;
+  try {
+    currentUrl = new URL(currentOrigin);
+    configuredUrl = new URL(configuredOrigin);
+  } catch {
+    return false;
+  }
+
+  const currentHost = currentUrl.hostname.toLowerCase();
+  const configuredHost = configuredUrl.hostname.toLowerCase();
+
+  if (
+    currentHost === 'localhost' ||
+    currentHost === '127.0.0.1' ||
+    currentHost.endsWith('.vercel.app')
+  ) {
+    return false;
+  }
+
+  const stripWww = (host: string) => (host.startsWith('www.') ? host.slice(4) : host);
+  return stripWww(currentHost) === stripWww(configuredHost);
+}
+
+export function resolveRuntimeRedirectUri(currentOrigin?: string): string {
+  if (!configuredRedirectUri) {
+    return currentOrigin ?? '';
+  }
+  if (
+    currentOrigin &&
+    configuredRedirectOrigin &&
+    currentOrigin !== configuredRedirectOrigin &&
+    !shouldRedirectToConfiguredOrigin(currentOrigin, configuredRedirectOrigin)
+  ) {
+    return currentOrigin;
+  }
+  return configuredRedirectUri;
+}
+
 export const graphReadScopes = [...graphPermissions.graphReadScopes];
 
 export const signInLogScopes = [...graphPermissions.signInLogScopes];
@@ -64,12 +115,14 @@ export const adminConsentUrl = createAdminConsentUrl({
 });
 
 export function createMsalConfig(): Configuration {
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
+  const redirectUri = resolveRuntimeRedirectUri(currentOrigin);
   return {
     auth: {
       clientId: env.VITE_AAD_CLIENT_ID,
       authority: msalAuthority,
-      redirectUri: configuredRedirectUri,
-      postLogoutRedirectUri: configuredRedirectUri,
+      redirectUri,
+      postLogoutRedirectUri: redirectUri,
     },
     cache: {
       cacheLocation: 'sessionStorage',

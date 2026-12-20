@@ -4,7 +4,12 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { AppRoot } from './AppRoot';
-import { configuredRedirectOrigin, createMsalConfig, hasMsalConfig } from './auth/msal';
+import {
+  configuredRedirectOrigin,
+  createMsalConfig,
+  hasMsalConfig,
+  shouldRedirectToConfiguredOrigin,
+} from './auth/msal';
 import './styles.css';
 
 const root = createRoot(document.getElementById('root') as HTMLElement);
@@ -18,7 +23,7 @@ if (!hasMsalConfig) {
     </StrictMode>,
   );
 } else {
-  if (configuredRedirectOrigin && window.location.origin !== configuredRedirectOrigin) {
+  if (shouldRedirectToConfiguredOrigin(window.location.origin, configuredRedirectOrigin)) {
     window.location.replace(
       `${configuredRedirectOrigin}${window.location.pathname}${window.location.search}${window.location.hash}`,
     );

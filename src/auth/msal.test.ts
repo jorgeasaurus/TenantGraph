@@ -7,6 +7,7 @@ import {
   loginRequest,
   missingRequiredEnvVars,
   msalAuthority,
+  shouldRedirectToConfiguredOrigin,
   signInLogScopes,
   tenantGraphAppScopes,
 } from './msal';
@@ -61,5 +62,31 @@ describe('createAdminConsentUrl', () => {
 
   it('does not emit an admin-consent URL until client and redirect are configured', () => {
     expect(createAdminConsentUrl({ clientId: 'client-id' })).toBe('');
+  });
+});
+
+describe('shouldRedirectToConfiguredOrigin', () => {
+  it('redirects www and http aliases to the canonical production origin', () => {
+    expect(
+      shouldRedirectToConfiguredOrigin('https://www.tenantgraph.com', 'https://tenantgraph.com'),
+    ).toBe(true);
+    expect(
+      shouldRedirectToConfiguredOrigin('http://tenantgraph.com', 'https://tenantgraph.com'),
+    ).toBe(true);
+    expect(
+      shouldRedirectToConfiguredOrigin('https://tenantgraph.com', 'https://tenantgraph.com'),
+    ).toBe(false);
+  });
+
+  it('never redirects Vercel preview deployments or localhost away to production', () => {
+    expect(
+      shouldRedirectToConfiguredOrigin(
+        'https://tenant-graph-git-revamp-final-jorgeasaurus-projects.vercel.app',
+        'https://tenantgraph.com',
+      ),
+    ).toBe(false);
+    expect(
+      shouldRedirectToConfiguredOrigin('http://localhost:5173', 'https://tenantgraph.com'),
+    ).toBe(false);
   });
 });
