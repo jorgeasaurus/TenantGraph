@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { GraphClient } from '../../graph/client';
-import type { TenantNode } from '../../models/tenantGraph';
+import type { TenantEdge, TenantNode } from '../../models/tenantGraph';
 import { InspectorDrawer } from './InspectorDrawer';
-import { entraUrlForNode, intuneUrlForNode } from './inspectorLinks';
+import { entraUrlForNode, graphQueryForNode, intuneUrlForNode } from './inspectorLinks';
 
 const dummyClient: GraphClient = {
   get: async () => ({} as never),
@@ -28,6 +28,33 @@ describe('InspectorDrawer deep links and tabs', () => {
     expect(intuneUrlForNode(device)).toContain('mdmDeviceId/d-1');
     expect(intuneUrlForNode(app)).toContain('appId/a-1');
     expect(intuneUrlForNode(device)).not.toBe(intuneUrlForNode(app));
+
+    // Synthetic sign-in devices and virtual built-in groups omit broken deep links
+    const syntheticDevice: TenantNode = {
+      id: 'device:signin-aad-1',
+      type: 'device',
+      label: 'BYOD iPhone',
+      metadata: { signInProjected: true },
+    };
+    const allUsers: TenantNode = {
+      id: 'group:all-users',
+      type: 'group',
+      label: 'All users',
+      metadata: { virtual: true },
+    };
+    const allDevices: TenantNode = {
+      id: 'group:all-devices',
+      type: 'group',
+      label: 'All devices',
+      metadata: { virtual: true },
+    };
+    expect(intuneUrlForNode(syntheticDevice)).toBeUndefined();
+    expect(graphQueryForNode(syntheticDevice)).toBeUndefined();
+    expect(entraUrlForNode(allUsers)).toBeUndefined();
+    expect(intuneUrlForNode(allUsers)).toBeUndefined();
+    expect(graphQueryForNode(allUsers)).toBeUndefined();
+    expect(entraUrlForNode(allDevices)).toBeUndefined();
+    expect(graphQueryForNode(allDevices)).toBeUndefined();
   });
 
   it('renders unified 4-tab drawer with severity counts, exclusions, clickable findings, and Markdown/JSON copy', () => {
@@ -89,5 +116,60 @@ describe('InspectorDrawer deep links and tabs', () => {
     expect(html).toContain('admin-finding clickable warning');
     expect(html).toContain('Copy Evidence');
     expect(html).toContain('Copy JSON');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('tabindex="-1"');
+  });
+
+  it('renders a dedicated Edge Details view instead of showing an unrelated previously selected node', () => {
+    const unrelatedNode: TenantNode = { id: 'user:unrelated', type: 'user', label: 'Unrelated Person' };
+    const sourceNode: TenantNode = { id: 'appAssignment:a-1', type: 'appAssignment', label: 'required (Exclude)' };
+    const targetNode: TenantNode = { id: 'group:exec', type: 'group', label: 'Executive Bypass' };
+    const selectedEdge: TenantEdge = {
+      id: 'appAssignment:a-1->group:exec:target',
+      source: 'appAssignment:a-1',
+      target: 'group:exec',
+      type: 'target',
+      label: 'Excludes',
+      metadata: { targetMode: 'exclude', intent: 'required' },
+    };
+
+    const html = renderToStaticMarkup(
+      <InspectorDrawer
+        activeTab="overview"
+        adminImpact={{
+          blastRadius: { users: 0, devices: 0, groups: 0, apps: 0, policies: 0, filters: 0, scopeTags: 0 },
+          exclusions: { excludedTargets: [], filterInclusions: [], filterExclusions: [] },
+          findings: [],
+          recentChanges: [],
+          severityCounts: { critical: 0, warning: 0, info: 0 },
+          summary: '',
+        }}
+        busy={false}
+        client={dummyClient}
+        depth={1}
+        edge={selectedEdge}
+        expansion={{ canExpand: false, label: 'No expansion' }}
+        graph={{ nodes: [unrelatedNode, sourceNode, targetNode], edges: [selectedEdge] }}
+        impactMetrics={[]}
+        pathCandidates={[]}
+        selectedNode={unrelatedNode}
+        onClearPath={() => undefined}
+        onClose={() => undefined}
+        onCopyEvidence={() => undefined}
+        onCopyText={() => undefined}
+        onExpand={() => undefined}
+        onFocusPathStep={() => undefined}
+        onPathTargetChange={() => undefined}
+        onProjectSignInEvent={() => undefined}
+        onSelectNode={() => undefined}
+        onSetDepth={() => undefined}
+        onTabChange={() => undefined}
+      />,
+    );
+
+    expect(html).toContain('Relationship metadata');
+    expect(html).toContain('Executive Bypass');
+    expect(html).toContain('⊘ Excludes');
+    expect(html).not.toContain('Unrelated Person');
   });
 });

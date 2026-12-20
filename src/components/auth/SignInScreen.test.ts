@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { signInErrorMessage } from '../../auth/signInErrors';
 import { accessRequirementItems, tenantGraphGitHubUrl } from './accessResources';
-import { VantaNetBackground } from './VantaNetBackground';
+import { AmbientGridBackground } from './AmbientGridBackground';
 
 describe('signInErrorMessage', () => {
   it('shows a retry-safe message when the popup is canceled', () => {
@@ -35,7 +35,7 @@ describe('landing access resources', () => {
 
 describe('CSS ambient sign-in backdrop', () => {
   it('renders lightweight CSS topology grid and glow without WebGL canvas', () => {
-    const html = renderToStaticMarkup(createElement(VantaNetBackground));
+    const html = renderToStaticMarkup(createElement(AmbientGridBackground));
 
     expect(html).toContain('css-ambient-topology');
     expect(html).toContain('ambient-grid-layer');

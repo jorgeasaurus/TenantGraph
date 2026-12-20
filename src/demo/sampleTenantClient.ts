@@ -22,34 +22,13 @@ import {
   sampleUserPhotoDataUrl,
   sampleUsers,
 } from './sampleTenantData';
-import {
-  stressAssignmentFilters,
-  stressAssignmentsByOwnerId,
-  stressCompliancePolicies,
-  stressCurrentUserId,
-  stressDetectedAppsByDeviceId,
-  stressDeviceConfigurations,
-  stressDirectoryRoles,
-  stressEnrollmentProfiles,
-  stressGroups,
-  stressManagedDevices,
-  stressMembersByDirectoryRoleId,
-  stressMembersByGroupId,
-  stressMembershipsByUserId,
-  stressMobileApps,
-  stressScopeTags,
-  stressSettingsCatalogPolicies,
-  stressSignIns,
-  stressUserPhotoDataUrl,
-  stressUsers,
-} from './stressTenantData';
 
 type SampleRoute = {
   pathname: string;
   searchParams: URLSearchParams;
 };
 
-type TenantFixture = {
+export type TenantFixture = {
   name: string;
   currentUserId: string;
   users: GraphObject[];
@@ -95,33 +74,9 @@ const sampleTenantFixture: TenantFixture = {
   userPhotoDataUrl: sampleUserPhotoDataUrl,
 };
 
-const stressTenantFixture: TenantFixture = {
-  name: 'Stress tenant',
-  currentUserId: stressCurrentUserId,
-  users: stressUsers,
-  groups: stressGroups,
-  directoryRoles: stressDirectoryRoles,
-  managedDevices: stressManagedDevices,
-  mobileApps: stressMobileApps,
-  compliancePolicies: stressCompliancePolicies,
-  deviceConfigurations: stressDeviceConfigurations,
-  settingsCatalogPolicies: stressSettingsCatalogPolicies,
-  enrollmentProfiles: stressEnrollmentProfiles,
-  assignmentFilters: stressAssignmentFilters,
-  scopeTags: stressScopeTags,
-  detectedAppsByDeviceId: stressDetectedAppsByDeviceId,
-  membersByGroupId: stressMembersByGroupId,
-  membershipsByUserId: stressMembershipsByUserId,
-  membersByDirectoryRoleId: stressMembersByDirectoryRoleId,
-  assignmentsByOwnerId: stressAssignmentsByOwnerId,
-  signIns: stressSignIns,
-  userPhotoDataUrl: stressUserPhotoDataUrl,
-};
-
 export const sampleTenantClient = createFixtureTenantClient(sampleTenantFixture);
-export const stressTenantClient = createFixtureTenantClient(stressTenantFixture);
 
-function createFixtureTenantClient(fixture: TenantFixture): GraphClient {
+export function createFixtureTenantClient(fixture: TenantFixture): GraphClient {
   return {
     async get<T>(path: string): Promise<T> {
       const route = parseRoute(path);

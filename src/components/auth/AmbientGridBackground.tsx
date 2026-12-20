@@ -1,4 +1,4 @@
-export function VantaNetBackground() {
+export function AmbientGridBackground() {
   return (
     <div aria-hidden="true" className="network-background css-ambient-topology">
       <div className="ambient-grid-layer" />

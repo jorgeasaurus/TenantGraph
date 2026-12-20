@@ -13,10 +13,15 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { TenantNode, TenantRelationshipType } from '../../models/tenantGraph';
 import type { GraphZoneId } from '../../utils/typePresentation';
-import { buildOmniboxItems, type OmniboxItem } from './omniboxItems';
+import {
+  buildOmniboxItems,
+  createDebouncedSearchScheduler,
+  shouldTriggerRemoteSearch,
+  type OmniboxItem,
+} from './omniboxItems';
 import type { QuickLensId, WorkspaceViewMode } from './workspaceReducer';
 
 type CommandOmniboxProps = {
@@ -80,8 +85,14 @@ export function CommandOmnibox({
   onToggleRelationship,
   onToggleZoneTypes,
 }: CommandOmniboxProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const searchScheduler = useMemo(() => createDebouncedSearchScheduler(180), []);
+  const invokeRunSearch = useEffectEvent((query: string) => {
+    onRunSearch(query);
+  });
 
   const items = useMemo(
     () =>
@@ -137,10 +148,18 @@ export function CommandOmnibox({
 
   const clampedIndex = items.length > 0 ? Math.min(activeIndex, items.length - 1) : -1;
 
+  // Capture trigger element on open, focus input, and restore focus on close
   useEffect(() => {
     if (!open) {
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+      previousFocusRef.current = null;
       return;
     }
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActiveIndex(0);
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus();
@@ -149,20 +168,22 @@ export function CommandOmnibox({
     return () => window.cancelAnimationFrame(frame);
   }, [open]);
 
-  // Debounced remote Graph search for plain object queries
+  // Debounced remote Graph search for plain object queries (depends ONLY on open & searchTerm)
   useEffect(() => {
-    if (!open) {
+    searchScheduler.schedule(open, searchTerm, invokeRunSearch);
+    return () => searchScheduler.cancel();
+  }, [open, searchScheduler, searchTerm]);
+
+  // Keep active listbox option scrolled into view during arrow navigation
+  useEffect(() => {
+    if (!open || clampedIndex < 0) {
       return;
     }
-    const trimmed = searchTerm.trim();
-    if (!trimmed || trimmed.startsWith('>') || trimmed.startsWith('#') || trimmed.startsWith('path:') || trimmed.includes('->')) {
-      return;
+    const activeOption = document.getElementById(`omnibox-option-${clampedIndex}`);
+    if (activeOption && typeof activeOption.scrollIntoView === 'function') {
+      activeOption.scrollIntoView({ block: 'nearest' });
     }
-    const timer = window.setTimeout(() => {
-      onRunSearch(trimmed);
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [open, onRunSearch, searchTerm]);
+  }, [clampedIndex, open]);
 
   if (!open) {
     return null;
@@ -198,6 +219,53 @@ export function CommandOmnibox({
     }
   };
 
+  const applyPrefixChip = (prefix: string) => {
+    onSearchTermChange(prefix);
+    setActiveIndex(0);
+    window.requestAnimationFrame(() => {
+      const input = inputRef.current;
+      if (input) {
+        input.focus();
+        input.setSelectionRange(prefix.length, prefix.length);
+      }
+    });
+  };
+
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+
+    if (event.key !== 'Tab' || !dialogRef.current) {
+      return;
+    }
+
+    const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>(focusableSelector)].filter(
+      (element) => element.tabIndex >= 0 && !element.hasAttribute('disabled'),
+    );
+    if (focusable.length === 0) {
+      event.preventDefault();
+      return;
+    }
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+
+    if (event.shiftKey) {
+      if (!active || active === first || !dialogRef.current.contains(active)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (!active || active === last || !dialogRef.current.contains(active)) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   const activeItemId = clampedIndex >= 0 ? `omnibox-option-${clampedIndex}` : undefined;
 
   return (
@@ -211,11 +279,13 @@ export function CommandOmnibox({
       }}
     >
       <div
+        ref={dialogRef}
         className="omnibox-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="Command palette and tenant search"
         data-guide="toolbar-search"
+        onKeyDown={handleDialogKeyDown}
       >
         <div className="omnibox-input-row">
           <Search size={17} className="omnibox-search-icon" aria-hidden="true" />
@@ -248,8 +318,8 @@ export function CommandOmnibox({
                 event.preventDefault();
                 if (items[clampedIndex]) {
                   activateItem(items[clampedIndex], { shiftKey: event.shiftKey, altKey: event.altKey });
-                } else if (searchTerm.trim()) {
-                  onRunSearch(searchTerm.trim());
+                } else if (shouldTriggerRemoteSearch(searchTerm)) {
+                  searchScheduler.runImmediate(searchTerm, onRunSearch);
                 }
               }
             }}
@@ -259,10 +329,7 @@ export function CommandOmnibox({
               type="button"
               className="icon-button"
               aria-label="Clear search query"
-              onClick={() => {
-                onSearchTermChange('');
-                inputRef.current?.focus();
-              }}
+              onClick={() => applyPrefixChip('')}
             >
               <X size={15} aria-hidden="true" />
             </button>
@@ -273,19 +340,19 @@ export function CommandOmnibox({
         </div>
 
         <div className="omnibox-prefix-bar" aria-label="Quick omnibox modes">
-          <button type="button" onClick={() => onSearchTermChange('')}>
+          <button type="button" onClick={() => applyPrefixChip('')}>
             <Search size={13} aria-hidden="true" />
             Objects
           </button>
-          <button type="button" onClick={() => onSearchTermChange('path: ')}>
+          <button type="button" onClick={() => applyPrefixChip('path: ')}>
             <GitBranch size={13} aria-hidden="true" />
             Path
           </button>
-          <button type="button" onClick={() => onSearchTermChange('#')}>
+          <button type="button" onClick={() => applyPrefixChip('#')}>
             <Filter size={13} aria-hidden="true" />
             Filters
           </button>
-          <button type="button" onClick={() => onSearchTermChange('>')}>
+          <button type="button" onClick={() => applyPrefixChip('>')}>
             <Command size={13} aria-hidden="true" />
             Commands
           </button>
@@ -304,6 +371,7 @@ export function CommandOmnibox({
                 id={`omnibox-option-${index}`}
                 role="option"
                 aria-selected={isActive}
+                tabIndex={-1}
                 type="button"
                 className={`omnibox-option ${isActive ? 'active' : ''}`}
                 onMouseEnter={() => setActiveIndex(index)}
@@ -343,6 +411,9 @@ export function CommandOmnibox({
     </div>
   );
 }
+
+const focusableSelector =
+  'input:not([disabled]), button:not([disabled]):not([tabindex="-1"]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function commandIcon(id: string) {
   if (id.includes('copy')) return <Clipboard size={15} />;

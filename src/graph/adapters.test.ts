@@ -83,5 +83,77 @@ describe('assignment adapter inclusion, exclusion, and filter-mode semantics', (
       label: 'Excluded by filter',
       metadata: { filterMode: 'exclude' },
     });
+    expect(merged.nodes.find((n) => n.id === 'assignmentFilter:filter-shared')?.label).toBe('Shared Filter');
+  });
+
+  it('preserves real group metadata and exclusion edge semantics during mergeTenantGraphs', () => {
+    const owner = { id: 'app:kier', type: 'app' as const, label: 'Kier Keeper' };
+    const existingGroup = {
+      id: 'group:grp-shared',
+      type: 'group' as const,
+      label: 'Macrodata Refinement',
+      subtitle: 'Security group',
+      raw: { id: 'grp-shared', displayName: 'Macrodata Refinement' },
+      metadata: { securityEnabled: true },
+    };
+
+    const assignmentGraph = assignmentsToGraph(owner, [
+      {
+        id: 'assign-1',
+        intent: 'required',
+        target: {
+          '@odata.type': '#microsoft.graph.groupAssignmentTarget',
+          groupId: 'grp-shared',
+        },
+      },
+      {
+        id: 'assign-2',
+        intent: 'required',
+        target: {
+          '@odata.type': '#microsoft.graph.exclusionGroupAssignmentTarget',
+          groupId: 'grp-shared',
+        },
+      },
+    ]);
+
+    const merged = mergeTenantGraphs({ nodes: [existingGroup], edges: [] }, assignmentGraph);
+    const mergedGroup = merged.nodes.find((node) => node.id === 'group:grp-shared');
+    expect(mergedGroup?.label).toBe('Macrodata Refinement');
+    expect(mergedGroup?.subtitle).toBe('Security group');
+    expect(mergedGroup?.metadata).toMatchObject({ securityEnabled: true });
+
+    // Edge merge preserves exclusion targetMode and filterMode even if a later partial edge arrives
+    const mergedEdges = mergeTenantGraphs(
+      {
+        nodes: [],
+        edges: [
+          {
+            id: 'a->g:target',
+            source: 'a',
+            target: 'g',
+            type: 'target',
+            label: 'Excludes',
+            metadata: { targetMode: 'exclude', filterMode: 'exclude' },
+          },
+        ],
+      },
+      {
+        nodes: [],
+        edges: [
+          {
+            id: 'a->g:target',
+            source: 'a',
+            target: 'g',
+            type: 'target',
+            label: 'Target',
+            metadata: { targetMode: 'include' },
+          },
+        ],
+      },
+    );
+    expect(mergedEdges.edges[0]).toMatchObject({
+      label: 'Excludes',
+      metadata: { targetMode: 'exclude', filterMode: 'exclude' },
+    });
   });
 });

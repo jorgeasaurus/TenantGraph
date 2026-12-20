@@ -1,12 +1,12 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useGraphToken } from './auth/useGraphToken';
 import { MissingConfigScreen, SignInScreen } from './components/auth/SignInScreen';
 import { AppShell } from './components/layout/AppShell';
 import { adminConsentUrl, hasMsalConfig, missingEnvVars } from './auth/msal';
 import { signOutWithMicrosoft } from './auth/signOut';
-import { createGraphClient } from './graph/client';
-import { sampleTenantClient, stressTenantClient } from './demo/sampleTenantClient';
+import { createGraphClient, type GraphClient } from './graph/client';
+import { sampleTenantClient } from './demo/sampleTenantClient';
 
 type DemoTenantMode = 'none' | 'sample' | 'stress';
 
@@ -21,14 +21,8 @@ export default function App() {
     setDemoMode('none');
   };
 
-  if (demoMode === 'stress') {
-    return (
-      <AppShell
-        accountName="Stress tenant / Contoso Global"
-        client={stressTenantClient}
-        onSignOut={closeDemoTenant}
-      />
-    );
+  if (import.meta.env.DEV && demoMode === 'stress') {
+    return <DevStressAppShell onSignOut={closeDemoTenant} />;
   }
 
   if (demoMode === 'sample') {
@@ -64,9 +58,44 @@ export default function App() {
   );
 }
 
+function DevStressAppShell({ onSignOut }: { onSignOut: () => void }) {
+  const [stressClient, setStressClient] = useState<GraphClient | null>(null);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) {
+      return undefined;
+    }
+    let active = true;
+    void import('./demo/stressTenantClient').then(({ stressTenantClient }) => {
+      if (active) {
+        setStressClient(stressTenantClient);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!stressClient) {
+    return (
+      <div className="loading-state" role="status">
+        Loading stress tenant fixture…
+      </div>
+    );
+  }
+
+  return (
+    <AppShell
+      accountName="Stress tenant / Contoso Global"
+      client={stressClient}
+      onSignOut={onSignOut}
+    />
+  );
+}
+
 function requestedDemoTenantMode(): DemoTenantMode {
   const params = new URLSearchParams(window.location.search);
-  if (params.get('stressTenant') === '1') {
+  if (import.meta.env.DEV && params.get('stressTenant') === '1') {
     return 'stress';
   }
   if (params.get('sampleTenant') === '1') {
@@ -80,7 +109,7 @@ function setDemoTenantUrlState(mode: DemoTenantMode): void {
   if (mode === 'sample') {
     url.searchParams.set('sampleTenant', '1');
     url.searchParams.delete('stressTenant');
-  } else if (mode === 'stress') {
+  } else if (import.meta.env.DEV && mode === 'stress') {
     url.searchParams.set('stressTenant', '1');
     url.searchParams.delete('sampleTenant');
   } else {

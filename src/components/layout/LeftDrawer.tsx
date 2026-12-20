@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   AlertTriangle,
   ChevronRight,
@@ -21,7 +22,9 @@ import { nodeColors } from '../../utils/graphUtils';
 import type { ReadableClusterSummary } from '../../utils/readableGraph';
 import { sidebarTypeSections } from '../../utils/graphZones';
 import { nodeTypeLabels } from '../../utils/typePresentation';
-import type { LeftDrawerTab, QuickLensId } from './workspaceReducer';
+import type { LeftDrawerTab, QuickLensId, WorkspaceViewMode } from './workspaceReducer';
+
+const defaultVisibleFindings = 8;
 
 type LeftDrawerProps = {
   activeLens: QuickLensId;
@@ -33,6 +36,7 @@ type LeftDrawerProps = {
   relationshipFilter: Record<string, boolean>;
   tenantHygiene: AdminImpactAnalysis;
   typeFilter: Record<string, boolean>;
+  viewMode: WorkspaceViewMode;
   warnings: string[];
   onApplyLens: (lens: QuickLensId) => void;
   onClose: () => void;
@@ -43,6 +47,7 @@ type LeftDrawerProps = {
   onSelectFindingNode: (nodeId: string) => void;
   onSetDepth: (depth: number) => void;
   onSetFocusDepth: (focusDepth: number) => void;
+  onSetViewMode: (mode: WorkspaceViewMode) => void;
   onSwitchTab: (tab: Exclude<LeftDrawerTab, null>) => void;
   onToggleRelationship: (type: TenantRelationshipType) => void;
   onToggleType: (type: TenantNodeType) => void;
@@ -58,6 +63,7 @@ export function LeftDrawer({
   relationshipFilter,
   tenantHygiene,
   typeFilter,
+  viewMode,
   warnings,
   onApplyLens,
   onClose,
@@ -68,13 +74,21 @@ export function LeftDrawer({
   onSelectFindingNode,
   onSetDepth,
   onSetFocusDepth,
+  onSetViewMode,
   onSwitchTab,
   onToggleRelationship,
   onToggleType,
 }: LeftDrawerProps) {
+  const [showAllFindings, setShowAllFindings] = useState(false);
+
   if (!activeTab) {
     return null;
   }
+
+  const totalFindings = tenantHygiene.findings.length;
+  const displayedFindings = showAllFindings
+    ? tenantHygiene.findings
+    : tenantHygiene.findings.slice(0, defaultVisibleFindings);
 
   return (
     <aside className="left-drawer" aria-label={activeTab === 'hygiene' ? 'Tenant hygiene' : 'Filters and layers'}>
@@ -88,7 +102,7 @@ export function LeftDrawer({
             onClick={() => onSwitchTab('hygiene')}
           >
             <ShieldCheck size={15} aria-hidden="true" />
-            Hygiene ({tenantHygiene.findings.length})
+            Hygiene ({totalFindings})
           </button>
           <button
             type="button"
@@ -107,6 +121,35 @@ export function LeftDrawer({
       </div>
 
       <div className="drawer-body">
+        <section className="drawer-card mobile-view-mode-card" aria-label="Workspace view mode">
+          <h2>View mode</h2>
+          <div className="mobile-view-mode-group" role="group" aria-label="Workspace view mode">
+            <button
+              type="button"
+              aria-pressed={viewMode === 'topology'}
+              className={`lens-chip ${viewMode === 'topology' ? 'active' : ''}`}
+              onClick={() => onSetViewMode('topology')}
+            >
+              Topology
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'flow'}
+              className={`lens-chip ${viewMode === 'flow' ? 'active' : ''}`}
+              onClick={() => onSetViewMode('flow')}
+            >
+              Flow
+            </button>
+            <button
+              type="button"
+              aria-pressed={viewMode === 'hygiene'}
+              className={`lens-chip ${viewMode === 'hygiene' ? 'active' : ''}`}
+              onClick={() => onSetViewMode('hygiene')}
+            >
+              Hygiene
+            </button>
+          </div>
+        </section>
         {activeTab === 'hygiene' ? (
           <div className="hygiene-drawer-content">
             {(permissionError || warnings.length > 0) && (
@@ -176,12 +219,28 @@ export function LeftDrawer({
             </section>
 
             <section className="drawer-card" aria-label="Clickable review signals">
-              <h2>Review signals</h2>
+              <div className="drawer-card-row">
+                <h2>Review signals</h2>
+                {totalFindings > defaultVisibleFindings && (
+                  <span className="finding-count-caption">
+                    Showing {displayedFindings.length} of {totalFindings}
+                  </span>
+                )}
+              </div>
               <FindingButtonList
-                findings={tenantHygiene.findings}
+                findings={displayedFindings}
                 emptyText="No hygiene signals in the loaded graph."
                 onSelectNode={onSelectFindingNode}
               />
+              {totalFindings > defaultVisibleFindings && (
+                <button
+                  type="button"
+                  className="load-more-button"
+                  onClick={() => setShowAllFindings((current) => !current)}
+                >
+                  {showAllFindings ? 'Show fewer' : `Show all ${totalFindings}`}
+                </button>
+              )}
             </section>
 
             <section className="drawer-card" aria-label="Recent changes">

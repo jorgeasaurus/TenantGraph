@@ -64,16 +64,97 @@ export function mergeTenantGraphs(...graphs: TenantGraph[]): TenantGraph {
 
   for (const graph of graphs) {
     for (const node of graph.nodes) {
-      nodes.set(node.id, { ...nodes.get(node.id), ...node });
+      nodes.set(node.id, mergeNode(nodes.get(node.id), node));
     }
     for (const edge of graph.edges) {
-      edges.set(edge.id, edge);
+      edges.set(edge.id, mergeEdge(edges.get(edge.id), edge));
     }
   }
 
   return {
     nodes: [...nodes.values()],
     edges: [...edges.values()],
+  };
+}
+
+function isPlaceholderNode(node: TenantNode): boolean {
+  return node.metadata?.placeholder === true;
+}
+
+type MetadataRecord = Record<string, string | number | boolean | null | undefined>;
+
+function mergeDefinedMetadata(
+  existing: MetadataRecord | undefined,
+  incoming: MetadataRecord | undefined,
+): MetadataRecord {
+  const merged: MetadataRecord = { ...(existing ?? {}) };
+  for (const [key, value] of Object.entries(incoming ?? {})) {
+    if (value !== undefined) {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+function mergeNode(existing: TenantNode | undefined, incoming: TenantNode): TenantNode {
+  if (!existing) {
+    return incoming;
+  }
+
+  const existingIsPlaceholder = isPlaceholderNode(existing);
+  const incomingIsPlaceholder = isPlaceholderNode(incoming);
+  const keepExistingIdentity = incomingIsPlaceholder && !existingIsPlaceholder;
+
+  const mergedMetadata = mergeDefinedMetadata(existing.metadata, incoming.metadata);
+  if (!existingIsPlaceholder || !incomingIsPlaceholder) {
+    delete mergedMetadata.placeholder;
+  }
+
+  return {
+    ...existing,
+    ...incoming,
+    label: keepExistingIdentity ? existing.label : incoming.label || existing.label,
+    subtitle: keepExistingIdentity
+      ? existing.subtitle ?? incoming.subtitle
+      : incoming.subtitle ?? existing.subtitle,
+    iconDataUrl: incoming.iconDataUrl ?? existing.iconDataUrl,
+    raw: incoming.raw ?? existing.raw,
+    metadata: Object.keys(mergedMetadata).length > 0 ? mergedMetadata : undefined,
+  };
+}
+
+function mergeEdge(existing: TenantEdge | undefined, incoming: TenantEdge): TenantEdge {
+  if (!existing) {
+    return incoming;
+  }
+
+  const existingMeta = existing.metadata ?? {};
+  const incomingMeta = incoming.metadata ?? {};
+  const mergedMeta = mergeDefinedMetadata(existingMeta, incomingMeta);
+
+  const hasExcludeTarget =
+    existingMeta.targetMode === 'exclude' || incomingMeta.targetMode === 'exclude';
+  if (hasExcludeTarget) {
+    mergedMeta.targetMode = 'exclude';
+  }
+
+  const hasExcludeFilter =
+    existingMeta.filterMode === 'exclude' || incomingMeta.filterMode === 'exclude';
+  if (hasExcludeFilter) {
+    mergedMeta.filterMode = 'exclude';
+  } else if (incomingMeta.filterMode === undefined && existingMeta.filterMode !== undefined) {
+    mergedMeta.filterMode = existingMeta.filterMode;
+  }
+
+  const label = hasExcludeTarget
+    ? (existingMeta.targetMode === 'exclude' && existing.label) || incoming.label || 'Excludes'
+    : incoming.label ?? existing.label;
+
+  return {
+    ...existing,
+    ...incoming,
+    label,
+    ...(Object.keys(mergedMeta).length > 0 ? { metadata: mergedMeta } : {}),
   };
 }
 

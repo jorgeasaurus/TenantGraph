@@ -68,6 +68,7 @@ function managedDeviceToNode(device: GraphObject): TenantNode {
       .join(' / '),
     raw: device,
     metadata: compactMetadata({
+      azureADDeviceId: text(device, 'azureADDeviceId'),
       user: text(device, 'userPrincipalName'),
       os: text(device, 'operatingSystem'),
       compliance: text(device, 'complianceState'),
@@ -224,6 +225,7 @@ export function policiesToGraph(policies: GraphObject[], type: TenantNodeType): 
         id: nodeId('scopeTag', scopeTagId),
         type: 'scopeTag',
         label: `Scope tag ${scopeTagId}`,
+        metadata: { placeholder: true },
       };
       nodes.push(scopeNode);
       edges.push(edge(policyNode.id, scopeNode.id, 'scopeTag', 'Scope tag'));
@@ -331,7 +333,7 @@ function assignmentToGraph(owner: TenantNode, assignment: GraphObject): TenantGr
   const nodes: TenantNode[] = [assignmentNode];
   const edges: TenantEdge[] = [edge(owner.id, assignmentNode.id, 'assignment', 'Assignment', { intent, targetMode })];
 
-  const targetNode = targetToNode(target, isExclusion);
+  const targetNode = targetToNode(target);
   if (targetNode) {
     nodes.push(targetNode);
     edges.push(
@@ -354,6 +356,7 @@ function assignmentToGraph(owner: TenantNode, assignment: GraphObject): TenantGr
       id: nodeId('assignmentFilter', filterId),
       type: 'assignmentFilter',
       label: `Assignment filter ${filterId}`,
+      metadata: { placeholder: true },
     };
     nodes.push(filterNode);
     edges.push(
@@ -374,10 +377,9 @@ function assignmentToGraph(owner: TenantNode, assignment: GraphObject): TenantGr
   return { nodes, edges };
 }
 
-function targetToNode(target: GraphObject, isExclusion = false): TenantNode | undefined {
+function targetToNode(target: GraphObject): TenantNode | undefined {
   const type = text(target, '@odata.type') ?? '';
   const normalizedType = type.toLowerCase();
-  const excluded = isExclusion || normalizedType.includes('exclusion');
 
   const groupId = text(target, 'groupId');
   if (groupId) {
@@ -385,7 +387,8 @@ function targetToNode(target: GraphObject, isExclusion = false): TenantNode | un
       id: nodeId('group', groupId),
       type: 'group',
       label: `Group ${groupId.slice(0, 8)}`,
-      subtitle: excluded ? 'Excluded assignment target' : 'Assignment target',
+      subtitle: 'Assignment target',
+      metadata: { placeholder: true },
     };
   }
 

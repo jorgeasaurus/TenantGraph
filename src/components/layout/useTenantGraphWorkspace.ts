@@ -5,7 +5,7 @@ import { expandTenantNode } from '../../graph/tenantGraphExpansion';
 import { loadTenantOverview, searchTenantObjects } from '../../graph/tenantGraphSources';
 import type { SignInEvent } from '../../models/signInLog';
 import type { TenantNode, TenantNodeType, TenantRelationshipType } from '../../models/tenantGraph';
-import { nodeExpansionState } from '../../utils/graphUtils';
+import { enabledKeys, nodeExpansionState } from '../../utils/graphUtils';
 import type { GraphZoneId } from '../../utils/typePresentation';
 import type { GraphLayoutMode } from '../graph/graphLayout';
 import {
@@ -20,12 +20,38 @@ import { selectWorkspaceDerived } from './workspaceSelectors';
 
 export { initialWorkspaceState, workspaceReducer } from './workspaceReducer';
 
+export function createSearchRequestGate() {
+  let latestRequestId = 0;
+
+  return {
+    begin(): number {
+      latestRequestId += 1;
+      return latestRequestId;
+    },
+    cancel(): void {
+      latestRequestId += 1;
+    },
+    isCurrent(requestId: number): boolean {
+      return requestId === latestRequestId;
+    },
+  };
+}
+
 export function useTenantGraphWorkspace(client: GraphClient) {
   const initialLoadStarted = useRef(false);
   const [state, dispatch] = useReducer(workspaceReducer, undefined, initialWorkspaceState);
   const derived = useMemo(() => selectWorkspaceDerived(state), [state]);
+  const searchGate = useMemo(() => createSearchRequestGate(), []);
+  const typeFilterRef = useRef(state.typeFilter);
+  const searchTermRef = useRef(state.searchTerm);
+
+  useEffect(() => {
+    typeFilterRef.current = state.typeFilter;
+    searchTermRef.current = state.searchTerm;
+  }, [state.searchTerm, state.typeFilter]);
 
   const loadGraph = useCallback(async () => {
+    searchGate.cancel();
     dispatch({ type: 'startOverview' });
 
     try {
@@ -36,7 +62,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
         error: loadError instanceof Error ? loadError.message : 'Unable to load Microsoft Graph data.',
       });
     }
-  }, [client]);
+  }, [client, searchGate]);
 
   useEffect(() => {
     if (initialLoadStarted.current) {
@@ -76,7 +102,9 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
   const selectNode = useCallback(
     (nodeId: string, options?: { openInspector?: boolean; tab?: InspectorTab; expandDepth?: number }) => {
-      const node = state.graph.nodes.find((candidate) => candidate.id === nodeId);
+      const node =
+        state.graph.nodes.find((candidate) => candidate.id === nodeId) ??
+        state.remoteResults.find((candidate) => candidate.id === nodeId);
       if (!node) {
         return;
       }
@@ -84,12 +112,29 @@ export function useTenantGraphWorkspace(client: GraphClient) {
       dispatch({
         type: 'selectNode',
         nodeId,
+        node,
         openInspector: options?.openInspector,
         tab: options?.tab,
       });
       void expandNode(node, options?.expandDepth);
     },
-    [expandNode, state.graph.nodes],
+    [expandNode, state.graph.nodes, state.remoteResults],
+  );
+
+  const pinPath = useCallback(
+    (sourceId: string, targetId: string) => {
+      const extraNodes: TenantNode[] = [];
+      for (const id of [sourceId, targetId]) {
+        if (!state.graph.nodes.some((candidate) => candidate.id === id)) {
+          const remote = state.remoteResults.find((candidate) => candidate.id === id);
+          if (remote) {
+            extraNodes.push(remote);
+          }
+        }
+      }
+      dispatch({ type: 'pinPath', sourceId, targetId, extraNodes });
+    },
+    [state.graph.nodes, state.remoteResults],
   );
 
   const focusPathStep = useCallback(
@@ -106,26 +151,46 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
   const runSearch = useCallback(
     async (explicitTerm?: string) => {
-      const query = (explicitTerm ?? state.searchTerm).trim();
+      const query = (explicitTerm ?? searchTermRef.current).trim();
       if (!query) {
+        searchGate.cancel();
         return;
       }
 
+      const requestId = searchGate.begin();
+      const visibleTypes = [...enabledKeys(typeFilterRef.current)];
       dispatch({ type: 'startSearch' });
 
       try {
+        const result = await searchTenantObjects(client, query, visibleTypes);
+        if (!searchGate.isCurrent(requestId)) {
+          return;
+        }
         dispatch({
           type: 'searchLoaded',
-          result: await searchTenantObjects(client, query, [...derived.visibleTypes]),
+          result,
         });
       } catch (searchError) {
+        if (!searchGate.isCurrent(requestId)) {
+          return;
+        }
         dispatch({
           type: 'searchFailed',
           error: searchError instanceof Error ? searchError.message : 'Search failed.',
         });
       }
     },
-    [client, derived.visibleTypes, state.searchTerm],
+    [client, searchGate],
+  );
+
+  const setSearchTerm = useCallback(
+    (searchTerm: string) => {
+      if (!searchTerm.trim()) {
+        searchGate.cancel();
+      }
+      dispatch({ type: 'setSearchTerm', searchTerm });
+    },
+    [searchGate],
   );
 
   return {
@@ -142,7 +207,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
       navigateBack: () => dispatch({ type: 'navigateBack' }),
       navigateForward: () => dispatch({ type: 'navigateForward' }),
       openInspector: (tab?: InspectorTab) => dispatch({ type: 'openInspector', tab }),
-      pinPath: (sourceId: string, targetId: string) => dispatch({ type: 'pinPath', sourceId, targetId }),
+      pinPath,
       projectSignInEvent: (event: SignInEvent, policyFilter: ConditionalAccessPolicyGraphFilter) =>
         dispatch({ type: 'projectSignInEvent', event, policyFilter }),
       resetFilters: () => dispatch({ type: 'resetFilters' }),
@@ -156,7 +221,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
       setLayoutMode: (layoutMode: GraphLayoutMode) => dispatch({ type: 'setLayoutMode', layoutMode }),
       setOmniboxOpen: (open: boolean) => dispatch({ type: 'setOmniboxOpen', open }),
       setPathTarget: (targetId?: string) => dispatch({ type: 'setPathTarget', targetId }),
-      setSearchTerm: (searchTerm: string) => dispatch({ type: 'setSearchTerm', searchTerm }),
+      setSearchTerm,
       setViewMode: (mode: WorkspaceViewMode) => dispatch({ type: 'setViewMode', mode }),
       showMoreGraphObjects: () =>
         dispatch({ type: 'showMoreGraph', total: derived.graphLimitResult.totalNodeCount }),

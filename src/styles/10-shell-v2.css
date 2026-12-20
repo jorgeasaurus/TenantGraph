@@ -951,6 +951,23 @@
   color: #9aa4b6;
 }
 
+.finding-count-caption {
+  color: #9aa4b6;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mobile-view-mode-card,
+.mobile-tour-menu-item {
+  display: none;
+}
+
+.mobile-view-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
 /* Unified Command Omnibox Modal */
 .omnibox-backdrop {
   position: fixed;
@@ -1176,10 +1193,14 @@
 
   .toolbar.command-bar {
     height: 56px;
-    padding: 0 8px;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: 0 6px;
+    grid-template-columns: auto minmax(48px, 1fr) auto;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
+  }
+
+  .command-bar-right {
+    gap: 4px;
   }
 
   .toolbar.command-bar button,
@@ -1188,16 +1209,32 @@
   .graph-mini-controls button,
   .hud-hygiene-pill,
   .hud-filter-reset-pill,
-  .drawer-tabs button,
-  .inspector-tab,
-  .lens-chip,
-  .cluster-pill,
-  .text-button,
-  .omnibox-prefix-bar button,
-  .omnibox-dialog button {
+  .left-drawer button,
+  .left-drawer select,
+  .left-drawer input,
+  .left-drawer summary,
+  .inspector-drawer button,
+  .inspector-drawer select,
+  .inspector-drawer input,
+  .inspector-drawer summary,
+  .inspector-drawer a,
+  .omnibox-dialog button,
+  .omnibox-dialog input,
+  .sample-guide button {
     min-height: 44px;
-    min-width: 44px;
     height: auto;
+  }
+
+  .toolbar.command-bar button,
+  .toolbar.command-bar summary,
+  .toolbar.command-bar .icon-button,
+  .graph-mini-controls button,
+  .left-drawer .icon-button,
+  .inspector-drawer .icon-button,
+  .omnibox-dialog .icon-button,
+  .omnibox-prefix-bar button,
+  .sample-guide button {
+    min-width: 44px;
   }
 
   .focus-breadcrumbs,
@@ -1208,32 +1245,38 @@
   .omnibox-kbd,
   .omnibox-filter-pill,
   .mini-control-label,
-  .bar-pill-button.has-critical,
-  button[aria-label="Toggle hygiene audit drawer"],
-  button[aria-label="Open sample tenant tour"],
+  .toolbar-guide-btn,
   .quick-start-bar {
     display: none;
   }
 
+  .mobile-view-mode-card {
+    display: grid;
+  }
+
+  .mobile-tour-menu-item {
+    display: inline-flex;
+  }
+
   .command-bar-left {
-    max-width: 126px;
+    max-width: 106px;
     overflow: hidden;
   }
 
   .brand-copy {
-    max-width: 88px;
+    max-width: 78px;
     overflow: hidden;
   }
 
   .brand-copy h1 {
-    font-size: 13px;
+    font-size: 12.5px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .toolbar.command-bar .omnibox-trigger {
-    padding: 0 10px;
+    padding: 0 8px;
   }
 
   .toolbar.command-bar .bar-pill-button {
@@ -1302,5 +1345,15 @@
 
   .omnibox-backdrop {
     padding: 10px;
+  }
+}
+
+@media (max-width: 430px) {
+  .brand-glyph {
+    display: none;
+  }
+
+  .command-bar-left {
+    max-width: 82px;
   }
 }

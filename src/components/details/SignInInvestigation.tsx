@@ -24,7 +24,7 @@ export function SignInInvestigation({
   node,
   onProjectEvent,
 }: SignInInvestigationProps) {
-  const { actions, selectedEvent, state, summary, supported } = useSignInInvestigation(client, node, { autoLoad });
+  const { actions, selectedEvent, state, subject, summary, supported } = useSignInInvestigation(client, node, { autoLoad });
 
   if (!supported) {
     return (
@@ -34,11 +34,16 @@ export function SignInInvestigation({
     );
   }
 
+  const handleProjectEvent = (event: SignInEvent, policyFilter: ConditionalAccessPolicyGraphFilter) => {
+    actions.pinProjection(event.id);
+    onProjectEvent(event, policyFilter);
+  };
+
   return (
     <div className="signins-panel" data-guide="signins">
       <div className="signins-context">
         <ShieldCheck size={15} aria-hidden="true" />
-        <span>{contextLabel(node)}</span>
+        <span>{contextLabel(subject ?? node)}</span>
       </div>
 
       <div className="signin-filters" aria-label="Sign-in log filters">
@@ -132,7 +137,7 @@ export function SignInInvestigation({
             <SignInDetail
               event={selectedEvent}
               policyDetailsEnabled={state.includePolicyDetails}
-              onProjectEvent={onProjectEvent}
+              onProjectEvent={handleProjectEvent}
             />
           )}
         </>

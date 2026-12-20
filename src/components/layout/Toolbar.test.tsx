@@ -1,5 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { sampleGuideSteps } from '../demo/sampleGuideSteps';
+import { defaultRelationshipFilter, defaultTypeFilter } from '../../utils/graphUtils';
+import { commandShortcutLabel } from '../../utils/platformShortcut';
+import { LeftDrawer } from './LeftDrawer';
 import { Toolbar } from './Toolbar';
 
 const noop = () => undefined;
@@ -78,5 +82,63 @@ describe('Toolbar command bar', () => {
     expect(html).not.toContain('Switch Tenant');
     expect(html).toContain('Exit Sample');
     expect(html).toContain('Open sample tenant tour');
+    expect(html).toContain('toolbar-hygiene-btn');
+  });
+
+  it('aligns LeftDrawer hygiene tab count with severity counts and renders Show all toggle when >8 findings', () => {
+    const findings = Array.from({ length: 12 }, (_, index) => ({
+      id: `f-${index}`,
+      severity: 'warning' as const,
+      title: `Signal ${index}`,
+      detail: 'Needs review',
+      nodeId: `group:g-${index}`,
+    }));
+
+    const html = renderToStaticMarkup(
+      <LeftDrawer
+        activeLens="all"
+        activeTab="hygiene"
+        clusterSummaries={[]}
+        depth={1}
+        focusDepth={0}
+        relationshipFilter={defaultRelationshipFilter()}
+        tenantHygiene={{
+          blastRadius: { users: 1, devices: 1, groups: 12, apps: 0, policies: 0, filters: 0, scopeTags: 0 },
+          exclusions: { excludedTargets: [], filterInclusions: [], filterExclusions: [] },
+          findings,
+          recentChanges: [],
+          severityCounts: { critical: 0, warning: 12, info: 0 },
+          summary: '12 review signals found.',
+        }}
+        typeFilter={defaultTypeFilter()}
+        viewMode="hygiene"
+        warnings={[]}
+        onApplyLens={noop}
+        onClose={noop}
+        onCopyTenantEvidence={noop}
+        onResetFilters={noop}
+        onSelectCluster={noop}
+        onSelectFindingNode={noop}
+        onSetDepth={noop}
+        onSetFocusDepth={noop}
+        onSetViewMode={noop}
+        onSwitchTab={noop}
+        onToggleRelationship={noop}
+        onToggleType={noop}
+      />,
+    );
+
+    expect(html).toContain('Hygiene (12)');
+    expect(html).toContain('Showing 8 of 12');
+    expect(html).toContain('Show all 12');
+    expect(html).toContain('mobile-view-mode-card');
+  });
+
+  it('uses updated Vantage SVG canvas copy in sample guide and returns a valid platform shortcut hint', () => {
+    const orientation = sampleGuideSteps.find((step) => step.id === 'orientation');
+    expect(orientation?.body).not.toContain('Drag to rotate');
+    expect(orientation?.body).toContain('+N');
+    expect(orientation?.body).toContain('pin');
+    expect(['⌘K', 'Ctrl+K']).toContain(commandShortcutLabel());
   });
 });

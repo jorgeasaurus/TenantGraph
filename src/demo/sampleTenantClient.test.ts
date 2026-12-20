@@ -6,7 +6,8 @@ import { tenantNodeTypes } from '../models/tenantGraph';
 import { sampleGuideSteps } from '../components/demo/sampleGuideSteps';
 import { sampleAppIconSources } from './sampleAppIcons';
 import { sampleGroups, sampleManagedDevices, sampleMobileApps, sampleUserPhotoDataUrl } from './sampleTenantData';
-import { sampleTenantClient, stressTenantClient } from './sampleTenantClient';
+import { sampleTenantClient } from './sampleTenantClient';
+import { stressTenantClient } from './stressTenantClient';
 import { stressAssignmentsByOwnerId } from './stressTenantData';
 
 describe('sample tenant client', () => {

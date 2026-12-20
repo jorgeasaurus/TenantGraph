@@ -16,12 +16,6 @@
   box-shadow: var(--shadow-raised);
 }
 
-.readable-kicker {
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 600;
-}
-
 .readable-summary p {
   margin: 0;
   color: var(--text);
@@ -56,57 +50,6 @@
   border-color: rgba(255, 147, 0, 0.4);
   background: rgba(255, 147, 0, 0.1);
   color: var(--text);
-}
-
-.glossary-list {
-  display: grid;
-  gap: 7px;
-  border-top: 1px solid var(--line);
-  padding-top: 8px;
-}
-
-.glossary-list div {
-  display: grid;
-  gap: 2px;
-}
-
-.glossary-list strong {
-  color: var(--text);
-  font-size: 12px;
-}
-
-.glossary-list span {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.35;
-}
-
-.data-confidence {
-  border-color: rgba(255, 147, 0, 0.4);
-}
-
-.data-confidence p {
-  margin: 8px 0 0;
-  color: var(--text);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.data-confidence small {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 8px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.data-confidence small svg {
-  color: var(--warn);
-}
-
-.path-finder {
-  border-color: var(--line);
 }
 
 .path-target-control {

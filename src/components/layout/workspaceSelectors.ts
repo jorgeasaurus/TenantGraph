@@ -11,8 +11,6 @@ import {
 } from '../../utils/graphUtils';
 import {
   analyzeAdminImpact,
-  investigationSummaryJson,
-  investigationSummaryText,
   type EvidenceContext,
 } from '../../utils/adminInsights';
 import {
@@ -83,6 +81,7 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
     canGoForward,
     disabledRelationshipCount,
     disabledTypeCount,
+    evidenceContext,
     graphLimitResult,
     hygieneCounts: {
       critical: tenantHygiene.severityCounts.critical,
@@ -93,8 +92,6 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
         tenantHygiene.severityCounts.info,
       warning: tenantHygiene.severityCounts.warning,
     },
-    investigationSummary: investigationSummaryText(state.graph, selectedNode, adminImpact, evidenceContext),
-    investigationSummaryJson: investigationSummaryJson(state.graph, selectedNode, adminImpact, evidenceContext),
     pathSourceNode,
     readableClusterSummaries: summarizeReadableClusters(visibleGraph),
     readablePath,
@@ -111,8 +108,6 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
     selectedNode,
     selectedReadableSummary: summarizeReadableNode(state.graph, selectedNode),
     tenantHygiene,
-    tenantInvestigationSummary: investigationSummaryText(state.graph, undefined, tenantHygiene),
-    tenantInvestigationSummaryJson: investigationSummaryJson(state.graph, undefined, tenantHygiene),
     uncappedVisibleGraph,
     visibleGraph,
     visibleRelationships,

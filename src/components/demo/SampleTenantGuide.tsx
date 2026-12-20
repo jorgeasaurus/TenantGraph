@@ -14,17 +14,29 @@ type SampleTenantGuideProps = {
   onClose: () => void;
 };
 
+const guideFocusableSelector =
+  'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<TargetRect>();
+  const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const handleClose = useEffectEvent(onClose);
   const step = sampleGuideSteps[stepIndex];
 
   useEffect(() => {
     if (!open) {
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+      previousFocusRef.current = null;
       return undefined;
     }
+
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setStepIndex(0);
     const frame = window.requestAnimationFrame(() => {
       closeButtonRef.current?.focus();
@@ -87,8 +99,37 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
 
   const lastStep = stepIndex === sampleGuideSteps.length - 1;
 
+  const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab' || !dialogRef.current) {
+      return;
+    }
+    const focusable = [...dialogRef.current.querySelectorAll<HTMLElement>(guideFocusableSelector)];
+    if (focusable.length === 0) {
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement as HTMLElement | null;
+    if (event.shiftKey) {
+      if (!active || active === first || !dialogRef.current.contains(active)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (!active || active === last || !dialogRef.current.contains(active)) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+
   return (
-    <div className="sample-guide" role="dialog" aria-modal="true" aria-label="Sample tenant guide">
+    <div
+      ref={dialogRef}
+      className="sample-guide"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Sample tenant guide"
+      onKeyDown={handleDialogKeyDown}
+    >
       {targetRect && (
         <div
           className="sample-guide-target"
@@ -100,7 +141,7 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
           }}
         />
       )}
-      <section key={step.id} className="sample-guide-panel" aria-live="polite">
+      <section className="sample-guide-panel" aria-live="polite">
         <div className="sample-guide-heading">
           <span>
             Step {stepIndex + 1} of {sampleGuideSteps.length}

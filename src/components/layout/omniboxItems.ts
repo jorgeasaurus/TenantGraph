@@ -9,6 +9,70 @@ import { readableObjectType } from '../../utils/readableGraph';
 import { graphZoneDefinitions, sidebarTypeSections, type GraphZoneId } from '../../utils/typePresentation';
 import type { QuickLensId, WorkspaceViewMode } from './workspaceReducer';
 
+export function shouldTriggerRemoteSearch(query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  return !(
+    lower.startsWith('>') ||
+    lower.startsWith('#') ||
+    lower.startsWith('path:') ||
+    lower.startsWith('rel:') ||
+    trimmed.includes('->')
+  );
+}
+
+export function createDebouncedSearchScheduler(delayMs = 180) {
+  let lastDispatchedQuery: string | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  return {
+    cancel,
+    reset() {
+      cancel();
+      lastDispatchedQuery = null;
+    },
+    schedule(open: boolean, query: string, run: (trimmed: string) => void) {
+      cancel();
+      if (!open) {
+        lastDispatchedQuery = null;
+        return;
+      }
+      const trimmed = query.trim();
+      if (!trimmed) {
+        lastDispatchedQuery = null;
+        return;
+      }
+      if (!shouldTriggerRemoteSearch(trimmed) || lastDispatchedQuery === trimmed) {
+        return;
+      }
+      timer = setTimeout(() => {
+        timer = null;
+        lastDispatchedQuery = trimmed;
+        run(trimmed);
+      }, delayMs);
+    },
+    runImmediate(query: string, run: (trimmed: string) => void) {
+      cancel();
+      const trimmed = query.trim();
+      if (!trimmed) {
+        return;
+      }
+      lastDispatchedQuery = trimmed;
+      run(trimmed);
+    },
+  };
+}
+
 export type OmniboxItem =
   | {
       id: string;

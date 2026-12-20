@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Info } from 'lucide-react';
 import type { GraphClient } from '../../graph/client';
+import { investigationSummaryJson, investigationSummaryText } from '../../utils/adminInsights';
+import { commandShortcutLabel } from '../../utils/platformShortcut';
 import { QuickStartBar, type QuickStartScenarioId } from '../demo/QuickStartBar';
 import { SampleTenantGuide } from '../demo/SampleTenantGuide';
 import { InspectorDrawer } from '../details/InspectorDrawer';
@@ -44,11 +46,20 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   }, [derived.readablePath, state.pathTargetId, state.pinnedPathSourceId]);
   const effectiveLayoutMode =
     state.viewMode === 'flow' ? 'causalFlow' : state.layoutMode;
+  const hasInspectorTarget = Boolean(derived.selectedNode || derived.selectedEdge);
+  const effectiveInspectorOpen = state.inspectorOpen && hasInspectorTarget;
+  const shortcutHint = commandShortcutLabel();
   const shellRef = useWorkspaceMotion({
-    inspectorOpen: state.inspectorOpen,
+    inspectorOpen: effectiveInspectorOpen,
     loading: Boolean(state.loading || state.busyNodeId),
     selectedNodeId: state.selectedNodeId,
   });
+
+  useEffect(() => {
+    if (state.inspectorOpen && !hasInspectorTarget) {
+      actions.closeInspector();
+    }
+  }, [actions, hasInspectorTarget, state.inspectorOpen]);
 
   const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
     setToast({ id: Date.now(), text, tone });
@@ -71,7 +82,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   );
 
   const copyToClipboard = useCallback(
-    async (text: string, label: string) => {
+    async (text: string, label: string): Promise<boolean> => {
       try {
         if (navigator.clipboard?.writeText) {
           await navigator.clipboard.writeText(text);
@@ -82,32 +93,51 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           input.style.opacity = '0';
           document.body.appendChild(input);
           input.select();
-          document.execCommand('copy');
+          const copied = document.execCommand('copy');
           input.remove();
+          if (!copied) {
+            throw new Error('Copy command was rejected');
+          }
         }
         showToast(`${label} copied to clipboard`, 'success');
+        return true;
       } catch {
         showToast(`Could not copy ${label.toLowerCase()} to clipboard`, 'error');
+        return false;
       }
     },
     [showToast],
   );
 
   const copyEvidence = useCallback(() => {
-    void copyToClipboard(derived.investigationSummary, 'Investigation evidence (Markdown)');
-  }, [copyToClipboard, derived.investigationSummary]);
+    const markdown = investigationSummaryText(
+      state.graph,
+      derived.selectedNode,
+      derived.adminImpact,
+      derived.evidenceContext,
+    );
+    return copyToClipboard(markdown, 'Investigation evidence (Markdown)');
+  }, [copyToClipboard, derived.adminImpact, derived.evidenceContext, derived.selectedNode, state.graph]);
 
   const copyEvidenceJson = useCallback(() => {
-    void copyToClipboard(derived.investigationSummaryJson, 'Investigation evidence (JSON)');
-  }, [copyToClipboard, derived.investigationSummaryJson]);
+    const json = investigationSummaryJson(
+      state.graph,
+      derived.selectedNode,
+      derived.adminImpact,
+      derived.evidenceContext,
+    );
+    return copyToClipboard(json, 'Investigation evidence (JSON)');
+  }, [copyToClipboard, derived.adminImpact, derived.evidenceContext, derived.selectedNode, state.graph]);
 
   const copyTenantEvidence = useCallback(() => {
-    void copyToClipboard(derived.tenantInvestigationSummary, 'Tenant hygiene evidence (Markdown)');
-  }, [copyToClipboard, derived.tenantInvestigationSummary]);
+    const markdown = investigationSummaryText(state.graph, undefined, derived.tenantHygiene);
+    return copyToClipboard(markdown, 'Tenant hygiene evidence (Markdown)');
+  }, [copyToClipboard, derived.tenantHygiene, state.graph]);
 
   const copyTenantEvidenceJson = useCallback(() => {
-    void copyToClipboard(derived.tenantInvestigationSummaryJson, 'Tenant hygiene evidence (JSON)');
-  }, [copyToClipboard, derived.tenantInvestigationSummaryJson]);
+    const json = investigationSummaryJson(state.graph, undefined, derived.tenantHygiene);
+    return copyToClipboard(json, 'Tenant hygiene evidence (JSON)');
+  }, [copyToClipboard, derived.tenantHygiene, state.graph]);
 
   const runQuickStartScenario = useCallback(
     (scenario: QuickStartScenarioId) => {
@@ -170,17 +200,22 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      const inEditable = isEditableElement(target);
 
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (event.repeat) {
+          return;
+        }
         event.preventDefault();
         actions.setOmniboxOpen(!state.omniboxOpen);
         return;
       }
 
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'c') {
+        if (event.repeat) {
+          return;
+        }
         event.preventDefault();
-        copyEvidence();
+        void copyEvidence();
         return;
       }
 
@@ -195,7 +230,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           setSampleGuideOpen(false);
           return;
         }
-        if (state.inspectorOpen) {
+        if (effectiveInspectorOpen) {
           event.preventDefault();
           actions.closeInspector();
           return;
@@ -218,7 +253,13 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         return;
       }
 
-      if (inEditable || state.omniboxOpen) {
+      if (
+        event.repeat ||
+        state.omniboxOpen ||
+        sampleGuideOpen ||
+        hasOpenModalDialog() ||
+        isInteractiveElement(target)
+      ) {
         return;
       }
 
@@ -268,8 +309,8 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         actions.openInspector('signins');
       } else if (key === 'c') {
         event.preventDefault();
-        copyEvidence();
-      } else if (state.inspectorOpen && ['1', '2', '3', '4'].includes(event.key)) {
+        void copyEvidence();
+      } else if (effectiveInspectorOpen && !derived.selectedEdge && ['1', '2', '3', '4'].includes(event.key)) {
         event.preventDefault();
         const tabs = ['overview', 'relationships', 'path', 'signins'] as const;
         actions.setInspectorTab(tabs[Number(event.key) - 1]);
@@ -281,10 +322,11 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   }, [
     actions,
     copyEvidence,
+    derived.selectedEdge,
     derived.selectedNode,
+    effectiveInspectorOpen,
     sampleGuideOpen,
     state.focusDepth,
-    state.inspectorOpen,
     state.leftDrawerTab,
     state.legendOpen,
     state.omniboxOpen,
@@ -319,7 +361,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         canGoForward={derived.canGoForward}
         hygieneCriticalCount={derived.hygieneCounts.critical}
         hygieneWarningCount={derived.hygieneCounts.warning}
-        inspectorOpen={state.inspectorOpen}
+        inspectorOpen={effectiveInspectorOpen}
         isSampleTenant={isSampleTenant}
         leftDrawerTab={state.leftDrawerTab}
         loading={Boolean(state.loading || state.busyNodeId)}
@@ -333,7 +375,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         onSetViewMode={actions.setViewMode}
         onSignOut={onSignOut}
         onToggleInspector={() =>
-          state.inspectorOpen ? actions.closeInspector() : actions.openInspector()
+          effectiveInspectorOpen ? actions.closeInspector() : actions.openInspector()
         }
         onToggleLeftDrawer={actions.toggleLeftDrawer}
       />
@@ -356,7 +398,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           {!state.loading && derived.visibleGraph.nodes.length === 0 && (
             <div className="empty-state">
               <h2>No graph data</h2>
-              <p>Press ⌘K to search for an Intune object or reset active filters.</p>
+              <p>Press {shortcutHint} to search for an Intune object or reset active filters.</p>
               {derived.activeFilterCount > 0 && (
                 <button type="button" className="secondary-action compact-action" onClick={actions.resetFilters}>
                   Reset Filters
@@ -406,7 +448,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           />
           {isSampleTenant && (
             <QuickStartBar
-              visible={!quickStartDismissed && !state.loading && !state.inspectorOpen && !state.leftDrawerTab}
+              visible={!quickStartDismissed && !state.loading && !effectiveInspectorOpen && !state.leftDrawerTab}
               onDismiss={() => setQuickStartDismissed(true)}
               onRunScenario={runQuickStartScenario}
             />
@@ -428,16 +470,18 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           relationshipFilter={state.relationshipFilter}
           tenantHygiene={derived.tenantHygiene}
           typeFilter={state.typeFilter}
+          viewMode={state.viewMode}
           warnings={state.warnings}
           onApplyLens={actions.applyQuickLens}
           onClose={actions.closeLeftDrawer}
-          onCopyTenantEvidence={copyTenantEvidence}
-          onCopyTenantEvidenceJson={copyTenantEvidenceJson}
+          onCopyTenantEvidence={() => void copyTenantEvidence()}
+          onCopyTenantEvidenceJson={() => void copyTenantEvidenceJson()}
           onResetFilters={actions.resetFilters}
           onSelectCluster={actions.selectCluster}
           onSelectFindingNode={(nodeId) => actions.selectNode(nodeId, { openInspector: true, tab: 'overview' })}
           onSetDepth={actions.setDepth}
           onSetFocusDepth={actions.setFocusDepth}
+          onSetViewMode={actions.setViewMode}
           onSwitchTab={(tab) => {
             if (state.leftDrawerTab !== tab) {
               actions.toggleLeftDrawer(tab);
@@ -447,7 +491,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           onToggleType={actions.toggleType}
         />
 
-        {state.inspectorOpen && (
+        {effectiveInspectorOpen && (
           <InspectorDrawer
             activeTab={state.inspectorTab}
             adminImpact={derived.adminImpact}
@@ -468,7 +512,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             onClose={actions.closeInspector}
             onCopyEvidence={copyEvidence}
             onCopyEvidenceJson={copyEvidenceJson}
-            onCopyText={(value, label) => void copyToClipboard(value, label)}
+            onCopyText={(value, label) => copyToClipboard(value, label)}
             onExpand={() => derived.selectedNode && void actions.expandNode(derived.selectedNode)}
             onFocusPathStep={actions.focusPathStep}
             onPathTargetChange={actions.setPathTarget}
@@ -494,7 +538,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         viewMode={state.viewMode}
         onApplyLens={actions.applyQuickLens}
         onClose={() => actions.setOmniboxOpen(false)}
-        onCopyEvidence={copyEvidence}
+        onCopyEvidence={() => void copyEvidence()}
         onFitGraph={() => canvasRef.current?.fitView()}
         onOpenSignIns={() => actions.openInspector('signins')}
         onPinPath={actions.pinPath}
@@ -525,10 +569,20 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   );
 }
 
-function isEditableElement(target: HTMLElement | null): boolean {
+function isInteractiveElement(target: HTMLElement | null): boolean {
   if (!target) {
     return false;
   }
-  const tag = target.tagName.toLowerCase();
-  return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable;
+  if (target.isContentEditable) {
+    return true;
+  }
+  return Boolean(
+    target.closest(
+      'input, textarea, select, button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [contenteditable=""], [contenteditable="true"]',
+    ),
+  );
+}
+
+function hasOpenModalDialog(): boolean {
+  return Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
 }

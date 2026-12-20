@@ -9,6 +9,7 @@ import {
   UserCircle,
 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { commandShortcutLabel } from '../../utils/platformShortcut';
 import { FocusBreadcrumbs } from './FocusBreadcrumbs';
 import type { FocusHistoryEntry, LeftDrawerTab, WorkspaceViewMode } from './workspaceReducer';
 
@@ -86,6 +87,7 @@ export function Toolbar({
   }, []);
 
   const hygieneAlertCount = hygieneCriticalCount + hygieneWarningCount;
+  const shortcutHint = commandShortcutLabel();
 
   return (
     <header className="toolbar command-bar">
@@ -126,7 +128,7 @@ export function Toolbar({
           {activeFilterCount > 0 && (
             <span className="omnibox-filter-pill">{activeFilterCount} filtered</span>
           )}
-          <kbd className="omnibox-kbd">⌘K</kbd>
+          <kbd className="omnibox-kbd">{shortcutHint}</kbd>
         </button>
       </div>
 
@@ -160,7 +162,7 @@ export function Toolbar({
 
         <button
           type="button"
-          className={`bar-pill-button ${leftDrawerTab === 'filters' ? 'active' : ''}`}
+          className={`bar-pill-button toolbar-filters-btn ${leftDrawerTab === 'filters' ? 'active' : ''}`}
           aria-expanded={leftDrawerTab === 'filters'}
           aria-label="Toggle filters drawer"
           onClick={() => onToggleLeftDrawer('filters')}
@@ -172,7 +174,7 @@ export function Toolbar({
 
         <button
           type="button"
-          className={`bar-pill-button ${leftDrawerTab === 'hygiene' ? 'active' : ''} ${hygieneCriticalCount > 0 ? 'has-critical' : ''}`}
+          className={`bar-pill-button toolbar-hygiene-btn ${leftDrawerTab === 'hygiene' ? 'active' : ''} ${hygieneCriticalCount > 0 ? 'has-critical' : ''}`}
           aria-expanded={leftDrawerTab === 'hygiene'}
           aria-label="Toggle hygiene audit drawer"
           onClick={() => onToggleLeftDrawer('hygiene')}
@@ -184,7 +186,7 @@ export function Toolbar({
 
         <button
           type="button"
-          className={`bar-pill-button ${inspectorOpen ? 'active' : ''}`}
+          className={`bar-pill-button toolbar-inspect-btn ${inspectorOpen ? 'active' : ''}`}
           aria-expanded={inspectorOpen}
           aria-label="Toggle inspector drawer"
           title="Toggle inspector"
@@ -199,7 +201,7 @@ export function Toolbar({
           <button
             data-guide="guide-button"
             type="button"
-            className="icon-button"
+            className="icon-button toolbar-guide-btn"
             aria-label="Open sample tenant tour"
             title="Open sample tenant tour"
             onClick={onOpenGuide}
@@ -234,6 +236,21 @@ export function Toolbar({
                   Switch Tenant
                 </button>
               </>
+            )}
+            {onOpenGuide && (
+              <button
+                type="button"
+                className="mobile-tour-menu-item"
+                onClick={() => {
+                  if (accountMenuRef.current) {
+                    accountMenuRef.current.open = false;
+                  }
+                  onOpenGuide();
+                }}
+              >
+                <HelpCircle size={15} aria-hidden="true" />
+                Sample Tenant Tour
+              </button>
             )}
             <button type="button" onClick={onSignOut}>
               <LogOut size={15} aria-hidden="true" />

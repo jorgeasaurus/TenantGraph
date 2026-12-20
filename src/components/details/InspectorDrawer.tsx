@@ -43,6 +43,8 @@ import type { InspectorTab } from '../layout/workspaceReducer';
 import { entraUrlForNode, graphQueryForNode, intuneUrlForNode } from './inspectorLinks';
 import { SignInInvestigation } from './SignInInvestigation';
 
+type CopyResult = Promise<boolean> | boolean | void;
+
 type InspectorDrawerProps = {
   activeTab: InspectorTab;
   adminImpact: AdminImpactAnalysis;
@@ -61,9 +63,9 @@ type InspectorDrawerProps = {
   selectedPathTargetId?: string;
   onClearPath: () => void;
   onClose: () => void;
-  onCopyEvidence: () => void;
-  onCopyEvidenceJson?: () => void;
-  onCopyText: (value: string, label: string) => void;
+  onCopyEvidence: () => CopyResult;
+  onCopyEvidenceJson?: () => CopyResult;
+  onCopyText: (value: string, label: string) => CopyResult;
   onExpand: () => void;
   onFocusPathStep: (nodeId: string) => void;
   onPathTargetChange: (targetId: string) => void;
@@ -85,6 +87,8 @@ const inspectorTabs: { id: InspectorTab; label: string; shortcut: string }[] = [
   { id: 'path', label: 'Path', shortcut: '3' },
   { id: 'signins', label: 'Sign-ins', shortcut: '4' },
 ];
+
+const defaultVisibleFindingCount = 8;
 
 export function InspectorDrawer({
   activeTab,
@@ -115,12 +119,38 @@ export function InspectorDrawer({
   onSetDepth,
   onTabChange,
 }: InspectorDrawerProps) {
+  const drawerRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const tabButtonRefs = useRef<Partial<Record<InspectorTab, HTMLButtonElement | null>>>({});
+  const previousFocusRef = useRef<HTMLElement | null>(null);
   const [relationshipQuery, setRelationshipQuery] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [showAllFindings, setShowAllFindings] = useState(false);
   const [pathFilter, setPathFilter] = useState('');
   const [recentCopyKey, setRecentCopyKey] = useState<string | null>(null);
   const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(() => {
+    const drawerElement = drawerRef.current;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = window.requestAnimationFrame(() => {
+      closeButtonRef.current?.focus();
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      const previous = previousFocusRef.current;
+      const active = document.activeElement;
+      const focusInsideOrBody =
+        !active ||
+        active === document.body ||
+        Boolean(drawerElement && drawerElement.contains(active));
+      if (focusInsideOrBody && previous?.isConnected) {
+        previous.focus();
+      }
+      previousFocusRef.current = null;
+    };
+  }, []);
 
   useEffect(
     () => () => {
@@ -133,13 +163,17 @@ export function InspectorDrawer({
 
   const source = edge ? graph.nodes.find((node) => node.id === edge.source) : undefined;
   const target = edge ? graph.nodes.find((node) => node.id === edge.target) : undefined;
-  const objectNode = selectedNode ?? source ?? target;
+  const isEdgeView = Boolean(edge);
+  const objectNode = isEdgeView ? undefined : selectedNode;
   const relationships = useMemo(
     () => (objectNode ? relatedEdges(graph, objectNode.id) : []),
     [graph, objectNode],
   );
   const readableEdge = edge ? describeReadableRelationship(edge, source, target) : undefined;
-  const graphQuery = objectNode ? graphQueryForNode(objectNode) : edge ? `relationships/${edge.id}` : '';
+  const edgeBadge = edge ? edgeSemanticBadge(edge) : undefined;
+  const graphQuery = objectNode ? graphQueryForNode(objectNode) : undefined;
+  const intuneUrl = objectNode ? intuneUrlForNode(objectNode) : undefined;
+  const entraUrl = objectNode ? entraUrlForNode(objectNode) : undefined;
 
   const filteredPathCandidates = useMemo(() => {
     const query = pathFilter.trim().toLowerCase();
@@ -157,8 +191,7 @@ export function InspectorDrawer({
     return null;
   }
 
-  const triggerCopy = (key: string, value: string, label: string) => {
-    onCopyText(value, label);
+  const markCopied = (key: string) => {
     setRecentCopyKey(key);
     if (copyTimerRef.current !== undefined) {
       window.clearTimeout(copyTimerRef.current);
@@ -169,47 +202,58 @@ export function InspectorDrawer({
     }, 1800);
   };
 
-  const triggerEvidenceCopy = () => {
-    onCopyEvidence();
-    setRecentCopyKey('evidence');
-    if (copyTimerRef.current !== undefined) {
-      window.clearTimeout(copyTimerRef.current);
+  const triggerCopy = async (key: string, value: string, label: string) => {
+    const ok = await onCopyText(value, label);
+    if (ok !== false) {
+      markCopied(key);
     }
-    copyTimerRef.current = window.setTimeout(() => {
-      setRecentCopyKey(null);
-      copyTimerRef.current = undefined;
-    }, 1800);
   };
 
-  const triggerEvidenceJsonCopy = () => {
-    onCopyEvidenceJson?.();
-    setRecentCopyKey('evidence-json');
-    if (copyTimerRef.current !== undefined) {
-      window.clearTimeout(copyTimerRef.current);
+  const triggerEvidenceCopy = async () => {
+    const ok = await onCopyEvidence();
+    if (ok !== false) {
+      markCopied('evidence');
     }
-    copyTimerRef.current = window.setTimeout(() => {
-      setRecentCopyKey(null);
-      copyTimerRef.current = undefined;
-    }, 1800);
+  };
+
+  const triggerEvidenceJsonCopy = async () => {
+    const ok = await onCopyEvidenceJson?.();
+    if (ok !== false) {
+      markCopied('evidence-json');
+    }
   };
 
   const handleTabKeyDown = (event: React.KeyboardEvent, currentIndex: number) => {
+    let nextIndex: number | undefined;
     if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      onTabChange(inspectorTabs[(currentIndex + 1) % inspectorTabs.length].id);
+      nextIndex = (currentIndex + 1) % inspectorTabs.length;
     } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + inspectorTabs.length) % inspectorTabs.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = inspectorTabs.length - 1;
+    }
+
+    if (nextIndex !== undefined) {
       event.preventDefault();
-      onTabChange(inspectorTabs[(currentIndex - 1 + inspectorTabs.length) % inspectorTabs.length].id);
+      const nextTab = inspectorTabs[nextIndex].id;
+      onTabChange(nextTab);
+      tabButtonRefs.current[nextTab]?.focus();
     }
   };
 
   const nodeColor = objectNode ? nodeColors[objectNode.type] ?? '#64748b' : '#47a8ff';
-  const metadata = objectNode
+  const nodeMetadata = objectNode
     ? Object.entries(objectNode.metadata ?? {}).filter(([, value]) => value !== undefined && value !== null && value !== '')
+    : [];
+  const edgeMetadata = edge
+    ? Object.entries(edge.metadata ?? {}).filter(([, value]) => value !== undefined && value !== null && value !== '')
     : [];
 
   return (
     <aside
+      ref={drawerRef}
       className="relationship-inspector inspector-drawer readable-mode"
       aria-label="Object and relationship inspector"
       data-guide="details"
@@ -237,108 +281,179 @@ export function InspectorDrawer({
           </button>
         </div>
 
-        <div className="inspector-tablist" role="tablist" aria-label="Inspector sections">
-          {inspectorTabs.map((tab, index) => {
-            const isSelected = activeTab === tab.id;
-            const countSuffix =
-              tab.id === 'relationships' && relationships.length > 0 ? ` (${relationships.length})` : '';
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                id={`inspector-tab-${tab.id}`}
-                aria-selected={isSelected}
-                aria-controls={`inspector-panel-${tab.id}`}
-                className={`inspector-tab ${isSelected ? 'active' : ''}`}
-                onClick={() => onTabChange(tab.id)}
-                onKeyDown={(event) => handleTabKeyDown(event, index)}
-              >
-                {tab.label}
-                {countSuffix}
-              </button>
-            );
-          })}
-        </div>
+        {!isEdgeView && (
+          <div className="inspector-tablist" role="tablist" aria-label="Inspector sections">
+            {inspectorTabs.map((tab, index) => {
+              const isSelected = activeTab === tab.id;
+              const countSuffix =
+                tab.id === 'relationships' && relationships.length > 0 ? ` (${relationships.length})` : '';
+              return (
+                <button
+                  key={tab.id}
+                  ref={(element) => {
+                    tabButtonRefs.current[tab.id] = element;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={`inspector-tab-${tab.id}`}
+                  aria-selected={isSelected}
+                  aria-controls={`inspector-panel-${tab.id}`}
+                  tabIndex={isSelected ? 0 : -1}
+                  className={`inspector-tab ${isSelected ? 'active' : ''}`}
+                  onClick={() => onTabChange(tab.id)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+                >
+                  {tab.label}
+                  {countSuffix}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div className="inspector-drawer-body">
-        {activeTab === 'overview' && (
-          <div id="inspector-panel-overview" role="tabpanel" aria-labelledby="inspector-tab-overview">
-            {edge && source && target && (
-              <section className="inspector-section first">
-                <h3>Connection</h3>
-                <div className="relationship-breadcrumb" aria-label="Relationship breadcrumb">
+        {edge && (
+          <div id="inspector-panel-edge" aria-label="Relationship details">
+            <section className="inspector-section first">
+              <h3>Connection</h3>
+              <div className="relationship-breadcrumb" aria-label="Relationship breadcrumb">
+                {source ? (
                   <NodeButton node={source} onSelectNode={onSelectNode} />
-                  <span>{readableEdge?.label}</span>
+                ) : (
+                  <span className="muted">{edge.source}</span>
+                )}
+                <span>{readableEdge?.label ?? relationshipLabel(edge)}</span>
+                {target ? (
                   <NodeButton node={target} onSelectNode={onSelectNode} />
-                </div>
-              </section>
-            )}
+                ) : (
+                  <span className="muted">{edge.target}</span>
+                )}
+              </div>
 
-            {objectNode && (
-              <section className="inspector-section first">
-                <div className="expand-split-row">
-                  <button
-                    className="secondary-action expand-main-btn"
-                    type="button"
-                    onClick={onExpand}
-                    disabled={busy || !expansion.canExpand}
+              {edgeBadge && (
+                <div className="semantic-exclusion-strip" aria-label="Relationship semantics">
+                  <span className={`semantic-edge-badge ${edgeBadge.tone}`}>{edgeBadge.label}</span>
+                </div>
+              )}
+
+              <div className="inspector-actions" aria-label="Relationship actions">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void triggerCopy(
+                      'edge-summary',
+                      readableEdge?.sentence ?? `${edge.source} -> ${edge.target} (${relationshipLabel(edge)})`,
+                      'Relationship summary',
+                    )
+                  }
+                >
+                  {recentCopyKey === 'edge-summary' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {recentCopyKey === 'edge-summary' ? 'Copied' : 'Copy Summary'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void triggerCopy('edge-id', edge.id, 'Relationship ID')}
+                >
+                  {recentCopyKey === 'edge-id' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {recentCopyKey === 'edge-id' ? 'Copied' : 'Copy ID'}
+                </button>
+              </div>
+            </section>
+
+            <section className="inspector-section">
+              <h3>Relationship metadata</h3>
+              <dl className="inspector-dl technical">
+                <dt>Relation</dt>
+                <dd>{relationshipLabel(edge)}</dd>
+                <dt>Type</dt>
+                <dd>{edge.type}</dd>
+                <dt>Source</dt>
+                <dd>{source ? `${source.label} (${source.type})` : edge.source}</dd>
+                <dt>Target</dt>
+                <dd>{target ? `${target.label} (${target.type})` : edge.target}</dd>
+                <dt>Edge ID</dt>
+                <dd>{edge.id}</dd>
+                {edgeMetadata.map(([key, value]) => (
+                  <div key={key} className="dl-pair-contents">
+                    <dt>{key}</dt>
+                    <dd>{String(value)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          </div>
+        )}
+
+        {!isEdgeView && activeTab === 'overview' && objectNode && (
+          <div id="inspector-panel-overview" role="tabpanel" aria-labelledby="inspector-tab-overview">
+            <section className="inspector-section first">
+              <div className="expand-split-row">
+                <button
+                  className="secondary-action expand-main-btn"
+                  type="button"
+                  onClick={onExpand}
+                  disabled={busy || !expansion.canExpand}
+                >
+                  <PlusCircle size={15} aria-hidden="true" />
+                  {busy ? 'Expanding…' : expansion.label}
+                </button>
+                <label className="depth-inline-select">
+                  <span className="sr-only">Expansion depth</span>
+                  <select
+                    aria-label="Relationship depth"
+                    value={depth}
+                    onChange={(event) => onSetDepth(Number(event.target.value))}
                   >
-                    <PlusCircle size={15} aria-hidden="true" />
-                    {busy ? 'Expanding…' : expansion.label}
-                  </button>
-                  <label className="depth-inline-select">
-                    <span className="sr-only">Expansion depth</span>
-                    <select
-                      aria-label="Relationship depth"
-                      value={depth}
-                      onChange={(event) => onSetDepth(Number(event.target.value))}
-                    >
-                      <option value={1}>1 hop</option>
-                      <option value={2}>2 hops</option>
-                      <option value={3}>3 hops</option>
-                    </select>
-                  </label>
-                </div>
-                {expansion.helpText && <p className="details-action-hint">{expansion.helpText}</p>}
+                    <option value={1}>1 hop</option>
+                    <option value={2}>2 hops</option>
+                    <option value={3}>3 hops</option>
+                  </select>
+                </label>
+              </div>
+              {expansion.helpText && <p className="details-action-hint">{expansion.helpText}</p>}
 
-                <div className="inspector-actions" aria-label="Object actions">
-                  <button type="button" onClick={() => triggerCopy('name', objectNode.label, 'Object name')}>
-                    {recentCopyKey === 'name' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                    {recentCopyKey === 'name' ? 'Copied' : 'Copy Name'}
-                  </button>
-                  <button type="button" onClick={() => triggerCopy('id', nodeApiId(objectNode), 'Graph object ID')}>
-                    {recentCopyKey === 'id' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-                    {recentCopyKey === 'id' ? 'Copied' : 'Copy ID'}
-                  </button>
-                  <button type="button" onClick={() => triggerCopy('query', graphQuery, 'Graph API query')}>
+              <div className="inspector-actions" aria-label="Object actions">
+                <button type="button" onClick={() => void triggerCopy('name', objectNode.label, 'Object name')}>
+                  {recentCopyKey === 'name' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {recentCopyKey === 'name' ? 'Copied' : 'Copy Name'}
+                </button>
+                <button type="button" onClick={() => void triggerCopy('id', nodeApiId(objectNode), 'Graph object ID')}>
+                  {recentCopyKey === 'id' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                  {recentCopyKey === 'id' ? 'Copied' : 'Copy ID'}
+                </button>
+                {graphQuery && (
+                  <button type="button" onClick={() => void triggerCopy('query', graphQuery, 'Graph API query')}>
                     {recentCopyKey === 'query' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
                     {recentCopyKey === 'query' ? 'Copied' : 'Graph Query'}
                   </button>
-                  <button type="button" onClick={() => openAdminCenter('intune', objectNode)}>
+                )}
+                {intuneUrl && (
+                  <button type="button" onClick={() => openAdminUrl(intuneUrl)}>
                     <ExternalLink size={13} aria-hidden="true" />
                     Intune
                   </button>
-                  <button type="button" onClick={() => openAdminCenter('entra', objectNode)}>
+                )}
+                {entraUrl && (
+                  <button type="button" onClick={() => openAdminUrl(entraUrl)}>
                     <ExternalLink size={13} aria-hidden="true" />
                     Entra
                   </button>
-                  <button
-                    type="button"
-                    className="evidence-action-btn"
-                    onClick={triggerEvidenceCopy}
-                  >
-                    {recentCopyKey === 'evidence' ? (
-                      <Check size={13} aria-hidden="true" />
-                    ) : (
-                      <Clipboard size={13} aria-hidden="true" />
-                    )}
-                    {recentCopyKey === 'evidence' ? 'Evidence Copied' : 'Copy Evidence'}
-                  </button>
-                </div>
-              </section>
-            )}
+                )}
+                <button
+                  type="button"
+                  className="evidence-action-btn"
+                  onClick={() => void triggerEvidenceCopy()}
+                >
+                  {recentCopyKey === 'evidence' ? (
+                    <Check size={13} aria-hidden="true" />
+                  ) : (
+                    <Clipboard size={13} aria-hidden="true" />
+                  )}
+                  {recentCopyKey === 'evidence' ? 'Evidence Copied' : 'Copy Evidence'}
+                </button>
+              </div>
+            </section>
 
             {readableSummary && (
               <section className="inspector-section">
@@ -421,7 +536,10 @@ export function InspectorDrawer({
 
               <ClickableFindings
                 title="Review signals"
-                findings={adminImpact.findings}
+                findings={showAllFindings ? adminImpact.findings : adminImpact.findings.slice(0, defaultVisibleFindingCount)}
+                totalCount={adminImpact.findings.length}
+                showAll={showAllFindings}
+                onToggleShowAll={() => setShowAllFindings((current) => !current)}
                 emptyText="No review signals in the loaded neighborhood."
                 onSelectNode={onSelectNode}
               />
@@ -436,7 +554,7 @@ export function InspectorDrawer({
               )}
 
               <div className="admin-action-row evidence-copy-row">
-                <button className="secondary-action compact-action" type="button" onClick={triggerEvidenceCopy}>
+                <button className="secondary-action compact-action" type="button" onClick={() => void triggerEvidenceCopy()}>
                   {recentCopyKey === 'evidence' ? (
                     <Check size={15} aria-hidden="true" />
                   ) : (
@@ -449,7 +567,7 @@ export function InspectorDrawer({
                     className="secondary-action compact-action json-copy-btn"
                     type="button"
                     aria-label="Copy investigation evidence as JSON"
-                    onClick={triggerEvidenceJsonCopy}
+                    onClick={() => void triggerEvidenceJsonCopy()}
                   >
                     {recentCopyKey === 'evidence-json' ? (
                       <Check size={15} aria-hidden="true" />
@@ -466,27 +584,13 @@ export function InspectorDrawer({
               <details className="technical-details">
                 <summary>Properties &amp; Raw Graph IDs</summary>
                 <dl className="inspector-dl technical">
-                  {objectNode && (
-                    <>
-                      <dt>Type</dt>
-                      <dd>{objectNode.type}</dd>
-                      <dt>Tenant Graph ID</dt>
-                      <dd>{objectNode.id}</dd>
-                      <dt>Graph object ID</dt>
-                      <dd>{nodeApiId(objectNode)}</dd>
-                    </>
-                  )}
-                  {edge && (
-                    <>
-                      <dt>Edge ID</dt>
-                      <dd>{edge.id}</dd>
-                      <dt>Source</dt>
-                      <dd>{edge.source}</dd>
-                      <dt>Target</dt>
-                      <dd>{edge.target}</dd>
-                    </>
-                  )}
-                  {metadata.map(([key, value]) => (
+                  <dt>Type</dt>
+                  <dd>{objectNode.type}</dd>
+                  <dt>Tenant Graph ID</dt>
+                  <dd>{objectNode.id}</dd>
+                  <dt>Graph object ID</dt>
+                  <dd>{nodeApiId(objectNode)}</dd>
+                  {nodeMetadata.map(([key, value]) => (
                     <div key={key} className="dl-pair-contents">
                       <dt>{key}</dt>
                       <dd>{String(value)}</dd>
@@ -498,7 +602,7 @@ export function InspectorDrawer({
           </div>
         )}
 
-        {activeTab === 'relationships' && (
+        {!isEdgeView && activeTab === 'relationships' && (
           <div id="inspector-panel-relationships" role="tabpanel" aria-labelledby="inspector-tab-relationships">
             <section className="inspector-section first">
               <h3>
@@ -530,7 +634,7 @@ export function InspectorDrawer({
           </div>
         )}
 
-        {activeTab === 'path' && (
+        {!isEdgeView && activeTab === 'path' && (
           <div
             id="inspector-panel-path"
             role="tabpanel"
@@ -645,7 +749,7 @@ export function InspectorDrawer({
           </div>
         )}
 
-        {activeTab === 'signins' && (
+        {!isEdgeView && activeTab === 'signins' && (
           <div id="inspector-panel-signins" role="tabpanel" aria-labelledby="inspector-tab-signins">
             <section className="inspector-section first">
               <SignInInvestigation
@@ -674,47 +778,70 @@ function BlastCell({ label, value }: { label: string; value: number }) {
 function ClickableFindings({
   emptyText,
   findings,
+  showAll,
   title,
+  totalCount,
   onSelectNode,
+  onToggleShowAll,
 }: {
   emptyText: string;
   findings: AdminFinding[];
+  showAll?: boolean;
   title: string;
+  totalCount?: number;
   onSelectNode: (nodeId: string) => void;
+  onToggleShowAll?: () => void;
 }) {
+  const total = totalCount ?? findings.length;
+  const hasMore = total > defaultVisibleFindingCount && Boolean(onToggleShowAll);
+
   return (
     <div className="admin-insight-list">
-      <h4>{title}</h4>
+      <div className="drawer-card-row">
+        <h4>{title}</h4>
+        {hasMore && (
+          <span className="finding-count-caption">
+            Showing {findings.length} of {total}
+          </span>
+        )}
+      </div>
       {findings.length === 0 ? (
         <p className="muted">{emptyText}</p>
       ) : (
-        findings.map((finding) => {
-          const findingBody = (
-            <>
-              <TriangleAlert size={14} aria-hidden="true" />
-              <span>
-                <strong>{finding.title}</strong>
-                <small>{finding.detail}</small>
-              </span>
-            </>
-          );
+        <>
+          {findings.map((finding) => {
+            const findingBody = (
+              <>
+                <TriangleAlert size={14} aria-hidden="true" />
+                <span>
+                  <strong>{finding.title}</strong>
+                  <small>{finding.detail}</small>
+                </span>
+              </>
+            );
 
-          return finding.nodeId ? (
-            <button
-              key={finding.id}
-              type="button"
-              className={`admin-finding clickable ${finding.severity}`}
-              onClick={() => onSelectNode(finding.nodeId!)}
-            >
-              {findingBody}
-              <ChevronRight size={14} className="finding-chevron" aria-hidden="true" />
+            return finding.nodeId ? (
+              <button
+                key={finding.id}
+                type="button"
+                className={`admin-finding clickable ${finding.severity}`}
+                onClick={() => onSelectNode(finding.nodeId!)}
+              >
+                {findingBody}
+                <ChevronRight size={14} className="finding-chevron" aria-hidden="true" />
+              </button>
+            ) : (
+              <div key={finding.id} className={`admin-finding ${finding.severity}`}>
+                {findingBody}
+              </div>
+            );
+          })}
+          {hasMore && onToggleShowAll && (
+            <button type="button" className="load-more-button" onClick={onToggleShowAll}>
+              {showAll ? 'Show fewer' : `Show all ${total}`}
             </button>
-          ) : (
-            <div key={finding.id} className={`admin-finding ${finding.severity}`}>
-              {findingBody}
-            </div>
-          );
-        })
+          )}
+        </>
       )}
     </div>
   );
@@ -841,8 +968,8 @@ function NodeDot({ node }: { node: TenantNode }) {
   return <span className="node-dot" style={{ background: color, color }} />;
 }
 
-function openAdminCenter(target: 'entra' | 'intune', node: TenantNode): void {
-  window.open(target === 'intune' ? intuneUrlForNode(node) : entraUrlForNode(node), '_blank', 'noopener,noreferrer');
+function openAdminUrl(url: string): void {
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function edgeSemanticBadge(edge: TenantEdge): { label: string; tone: string } | undefined {

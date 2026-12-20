@@ -489,4 +489,56 @@ describe('sign-in log graph adapter', () => {
       }),
     );
   });
+
+  it('correlates sign-in deviceDetail to existing managed Intune devices and records correlationId', () => {
+    const existingGraph = {
+      nodes: [
+        {
+          id: 'device:managed-intune-99',
+          type: 'device' as const,
+          label: 'MARK-OUTIE-iPhone',
+          subtitle: 'iOS / noncompliant',
+          metadata: { azureADDeviceId: 'aad-mark-outie-iphone', compliance: 'noncompliant', os: 'iOS' },
+        },
+      ],
+      edges: [],
+    };
+    const event = {
+      appDisplayName: 'Macrodata Refiner',
+      ca: classifyConditionalAccess('failure', undefined),
+      conditionalAccessStatus: 'failure',
+      correlationId: 'corr-abc-789',
+      createdDateTime: '2026-06-23T13:52:00Z',
+      deviceDetail: {
+        deviceId: 'aad-mark-outie-iphone',
+        displayName: 'MARK-OUTIE-iPhone',
+        isCompliant: false,
+        isManaged: true,
+        operatingSystem: 'iOS',
+      },
+      id: 'signin-correlated-1',
+      resourceDisplayName: 'Macrodata Refiner',
+      riskEventTypes: [],
+      status: { errorCode: 53003 },
+      userDisplayName: 'Mark Scout',
+      userId: 'user-mark-scout',
+    };
+
+    const projected = replaceSignInEventProjection(existingGraph, event, 'all');
+
+    // Should NOT spawn a duplicate synthetic device:signin-* node
+    expect(projected.nodes.filter((node) => node.type === 'device')).toHaveLength(1);
+    expect(projected.nodes.some((node) => node.id.startsWith('device:signin-'))).toBe(false);
+    expect(projected.edges).toContainEqual(
+      expect.objectContaining({
+        source: 'device:managed-intune-99',
+        target: 'signInEvent:signin-correlated-1',
+        type: 'signedIn',
+        label: 'From device',
+      }),
+    );
+    expect(projected.nodes.find((node) => node.id === 'signInEvent:signin-correlated-1')?.metadata).toMatchObject({
+      correlationId: 'corr-abc-789',
+    });
+  });
 });

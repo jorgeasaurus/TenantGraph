@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { classifyConditionalAccess } from '../../graph/signInLogs';
 import type { SignInEvent } from '../../models/signInLog';
-import { initialWorkspaceState, workspaceReducer } from './useTenantGraphWorkspace';
+import {
+  createSearchRequestGate,
+  initialWorkspaceState,
+  workspaceReducer,
+} from './useTenantGraphWorkspace';
+import { selectWorkspaceDerived } from './workspaceSelectors';
 
 describe('workspace canvas-first defaults and reset', () => {
   it('starts canvas-first with drawers closed and restores overview defaults on reset', () => {
@@ -227,6 +232,56 @@ describe('workspace anchor & layout mode stability', () => {
 
     state = workspaceReducer(state, { type: 'setLayoutMode', layoutMode: 'causalFlow' });
     expect(state.layoutMode).toBe('causalFlow');
+  });
+});
+
+describe('workspace search isolation, request gating, and selection guards (C1, H3, #9, #10)', () => {
+  it('H3: keeps debounced remote search results out of state.graph until the user selects a hit', () => {
+    const overview = {
+      graph: {
+        nodes: [{ id: 'user:me', type: 'user' as const, label: 'Mark Scout' }],
+        edges: [],
+      },
+      warnings: [],
+    };
+    const remoteNode = { id: 'app:remote-only', type: 'app' as const, label: 'Remote Prefix Hit' };
+    let state = workspaceReducer(initialWorkspaceState(), { type: 'overviewLoaded', result: overview });
+
+    state = workspaceReducer(state, { type: 'setSearchTerm', searchTerm: 'rem' });
+    state = workspaceReducer(state, {
+      type: 'searchLoaded',
+      result: { graph: { nodes: [remoteNode], edges: [] }, warnings: [] },
+    });
+
+    // Graph MUST NOT be mutated on searchLoaded
+    expect(state.graph.nodes.map((n) => n.id)).toEqual(['user:me']);
+    expect(state.remoteResults.map((n) => n.id)).toEqual(['app:remote-only']);
+
+    // Selecting the remote node merges ONLY that selected node into state.graph
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'app:remote-only', node: remoteNode });
+    expect(state.graph.nodes.map((n) => n.id)).toEqual(['user:me', 'app:remote-only']);
+    expect(state.selectedNodeId).toBe('app:remote-only');
+  });
+
+  it('C1: search request gate drops stale out-of-order responses', () => {
+    const gate = createSearchRequestGate();
+    const first = gate.begin();
+    const second = gate.begin();
+    expect(gate.isCurrent(first)).toBe(false);
+    expect(gate.isCurrent(second)).toBe(true);
+
+    gate.cancel();
+    expect(gate.isCurrent(second)).toBe(false);
+  });
+
+  it('#10 & #9: keeps inspector closed when nothing is selected and defers evidence serialization', () => {
+    const initial = initialWorkspaceState();
+    const opened = workspaceReducer(initial, { type: 'openInspector', tab: 'overview' });
+    expect(opened.inspectorOpen).toBe(false);
+
+    const derived = selectWorkspaceDerived(initial);
+    expect('investigationSummary' in derived).toBe(false);
+    expect('investigationSummaryJson' in derived).toBe(false);
   });
 });
 

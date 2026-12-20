@@ -1,7 +1,18 @@
 import type { TenantNode } from '../../models/tenantGraph';
-import { nodeApiId } from '../../utils/graphUtils';
+import { isVirtualTenantGroup, nodeApiId } from '../../utils/graphUtils';
 
-export function graphQueryForNode(node: TenantNode): string {
+export function isSyntheticSignInDevice(node: TenantNode): boolean {
+  return (
+    node.type === 'device' &&
+    (node.id.startsWith('device:signin-') || node.metadata?.signInProjected === true)
+  );
+}
+
+export function graphQueryForNode(node: TenantNode): string | undefined {
+  if (isSyntheticSignInDevice(node) || isVirtualTenantGroup(node)) {
+    return undefined;
+  }
+
   const id = nodeApiId(node);
   switch (node.type) {
     case 'user':
@@ -22,12 +33,18 @@ export function graphQueryForNode(node: TenantNode): string {
       return `/deviceManagement/roleScopeTags/${id}`;
     case 'conditionalAccessPolicy':
       return `/identity/conditionalAccess/policies/${id}`;
+    case 'signInEvent':
+      return `/auditLogs/signIns/${id}`;
     default:
       return `/directoryObjects/${id}`;
   }
 }
 
-export function intuneUrlForNode(node: TenantNode): string {
+export function intuneUrlForNode(node: TenantNode): string | undefined {
+  if (isSyntheticSignInDevice(node) || isVirtualTenantGroup(node)) {
+    return undefined;
+  }
+
   const id = encodeURIComponent(nodeApiId(node));
   switch (node.type) {
     case 'device':
@@ -50,7 +67,11 @@ export function intuneUrlForNode(node: TenantNode): string {
   }
 }
 
-export function entraUrlForNode(node: TenantNode): string {
+export function entraUrlForNode(node: TenantNode): string | undefined {
+  if (isVirtualTenantGroup(node)) {
+    return undefined;
+  }
+
   const id = encodeURIComponent(nodeApiId(node));
   switch (node.type) {
     case 'user':

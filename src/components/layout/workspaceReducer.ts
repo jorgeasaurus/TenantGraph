@@ -90,14 +90,14 @@ export type WorkspaceAction =
   | { type: 'openInspector'; tab?: InspectorTab }
   | { type: 'overviewFailed'; error: string }
   | { type: 'overviewLoaded'; result: TenantGraphResult }
-  | { type: 'pinPath'; sourceId: string; targetId: string }
+  | { type: 'pinPath'; sourceId: string; targetId: string; extraNodes?: TenantNode[] }
   | { type: 'projectSignInEvent'; event: SignInEvent; policyFilter: ConditionalAccessPolicyGraphFilter }
   | { type: 'resetFilters' }
   | { type: 'searchFailed'; error: string }
   | { type: 'searchLoaded'; result: TenantGraphResult }
   | { type: 'selectCluster'; zoneId: string }
   | { type: 'selectEdge'; edgeId: string }
-  | { type: 'selectNode'; nodeId: string; openInspector?: boolean; tab?: InspectorTab }
+  | { type: 'selectNode'; nodeId: string; node?: TenantNode; openInspector?: boolean; tab?: InspectorTab }
   | { type: 'setDepth'; depth: number }
   | { type: 'setFocusDepth'; focusDepth: number }
   | { type: 'setInspectorTab'; tab: InspectorTab }
@@ -201,12 +201,14 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return applyHistoryIndex(state, state.focusHistoryIndex - 1);
     case 'navigateForward':
       return applyHistoryIndex(state, state.focusHistoryIndex + 1);
-    case 'openInspector':
+    case 'openInspector': {
+      const hasSelection = Boolean(state.selectedNodeId || state.selectedEdgeId);
       return {
         ...state,
-        inspectorOpen: true,
+        inspectorOpen: hasSelection,
         inspectorTab: action.tab ?? state.inspectorTab,
       };
+    }
     case 'overviewFailed':
       return { ...state, error: action.error, loading: '' };
     case 'overviewLoaded': {
@@ -232,7 +234,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       };
     }
     case 'pinPath': {
-      const sourceNode = state.graph.nodes.find((candidate) => candidate.id === action.sourceId);
+      const graph =
+        action.extraNodes && action.extraNodes.length > 0
+          ? mergeTenantGraphs(state.graph, { nodes: action.extraNodes, edges: [] })
+          : state.graph;
+      const sourceNode = graph.nodes.find((candidate) => candidate.id === action.sourceId);
       const history = pushFocusHistory(state, {
         kind: 'node',
         id: action.sourceId,
@@ -241,6 +247,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return {
         ...state,
         ...history,
+        graph,
         pinnedPathSourceId: action.sourceId,
         pathTargetId: action.targetId,
         selectedNodeId: action.sourceId,
@@ -295,8 +302,10 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return { ...state, error: action.error, searching: false };
     case 'searchLoaded':
       return {
-        ...applyResult(state, action.result),
+        ...state,
         remoteResults: action.result.graph.nodes,
+        warnings: [...new Set([...state.warnings, ...action.result.warnings])].slice(-8),
+        permissionError: action.result.permissionError ?? state.permissionError,
         searching: false,
       };
     case 'selectCluster': {
@@ -339,9 +348,16 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       };
     }
     case 'selectNode': {
-      const node = state.graph.nodes.find((candidate) => candidate.id === action.nodeId);
+      const existingNode = state.graph.nodes.find((candidate) => candidate.id === action.nodeId);
+      const remoteNode =
+        action.node ?? state.remoteResults.find((candidate) => candidate.id === action.nodeId);
+      const graph =
+        !existingNode && remoteNode
+          ? mergeTenantGraphs(state.graph, { nodes: [remoteNode], edges: [] })
+          : state.graph;
+      const node = existingNode ?? remoteNode;
       const hasExistingCentral = Boolean(
-        state.centralNodeId && state.graph.nodes.some((candidate) => candidate.id === state.centralNodeId),
+        state.centralNodeId && graph.nodes.some((candidate) => candidate.id === state.centralNodeId),
       );
       const history = pushFocusHistory(state, {
         kind: 'node',
@@ -351,6 +367,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return {
         ...state,
         ...history,
+        graph,
         selectedNodeId: action.nodeId,
         centralNodeId: hasExistingCentral ? state.centralNodeId : action.nodeId,
         focusedZoneId: undefined,
@@ -367,7 +384,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case 'setFocusDepth':
       return { ...state, focusDepth: action.focusDepth };
     case 'setInspectorTab':
-      return { ...state, inspectorTab: action.tab, inspectorOpen: true };
+      return {
+        ...state,
+        inspectorTab: action.tab,
+        inspectorOpen: Boolean(state.selectedNodeId || state.selectedEdgeId),
+      };
     case 'setLayoutMode':
       return {
         ...state,
@@ -395,6 +416,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         searchTerm: action.searchTerm,
         remoteResults: [],
+        searching: action.searchTerm.trim() ? state.searching : false,
         focusedZoneId: undefined,
         resultLimit: defaultResultLimit,
       };

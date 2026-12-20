@@ -1,9 +1,17 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TenantNode } from '../../models/tenantGraph';
 import { defaultRelationshipFilter, defaultTypeFilter } from '../../utils/graphUtils';
 import { CommandOmnibox } from './CommandOmnibox';
-import { buildOmniboxItems } from './omniboxItems';
+import {
+  buildOmniboxItems,
+  createDebouncedSearchScheduler,
+  shouldTriggerRemoteSearch,
+} from './omniboxItems';
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const sampleNodes: TenantNode[] = [
   { id: 'user:mark', type: 'user', label: 'Mark Scout', subtitle: 'mark.scout@lumon.example' },
@@ -124,6 +132,39 @@ describe('CommandOmnibox item builder', () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('role="combobox"');
     expect(html).toContain('role="listbox"');
+    expect(html).toContain('tabindex="-1"');
     expect(html).toContain('Kier Keeper');
+  });
+
+  it('C1: debounced search fires once per unique query and does not loop on parent re-renders', () => {
+    vi.useFakeTimers();
+    const onRunSearch = vi.fn();
+    const scheduler = createDebouncedSearchScheduler(180);
+
+    scheduler.schedule(true, 'mark', onRunSearch);
+    vi.advanceTimersByTime(180);
+    expect(onRunSearch).toHaveBeenCalledTimes(1);
+    expect(onRunSearch).toHaveBeenCalledWith('mark');
+
+    // Simulating repeated parent re-renders with identical query must NOT re-fire search
+    scheduler.schedule(true, 'mark', onRunSearch);
+    scheduler.schedule(true, '  mark  ', onRunSearch);
+    vi.advanceTimersByTime(1000);
+    expect(onRunSearch).toHaveBeenCalledTimes(1);
+
+    // Command/filter/path prefixes do not trigger remote Graph search
+    expect(shouldTriggerRemoteSearch('> copy')).toBe(false);
+    expect(shouldTriggerRemoteSearch('#blocked')).toBe(false);
+    expect(shouldTriggerRemoteSearch('path: kier')).toBe(false);
+    expect(shouldTriggerRemoteSearch('Mark -> Kier')).toBe(false);
+    scheduler.schedule(true, '> copy', onRunSearch);
+    vi.advanceTimersByTime(500);
+    expect(onRunSearch).toHaveBeenCalledTimes(1);
+
+    // Closing and reopening allows the same query to run fresh once
+    scheduler.schedule(false, 'mark', onRunSearch);
+    scheduler.schedule(true, 'mark', onRunSearch);
+    vi.advanceTimersByTime(180);
+    expect(onRunSearch).toHaveBeenCalledTimes(2);
   });
 });

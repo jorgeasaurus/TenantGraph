@@ -1,12 +1,13 @@
 import type { SignInEvent } from '../models/signInLog';
 import type { TenantGraph, TenantNode, TenantRelationshipType } from '../models/tenantGraph';
-import { mergeTenantGraphs, stableHash } from '../utils/graphUtils';
+import { graphText, mergeTenantGraphs, metadataText, nodeApiId, stableHash } from '../utils/graphUtils';
 
 export type ConditionalAccessPolicyGraphFilter = 'all' | 'blocked' | 'evaluated';
 
 export function signInEventToGraph(
   event: SignInEvent,
   policyFilter: ConditionalAccessPolicyGraphFilter = 'all',
+  existingGraph?: TenantGraph,
 ): TenantGraph {
   const nodes = new Map<string, TenantNode>();
   const edges: TenantGraph['edges'] = [];
@@ -21,6 +22,7 @@ export function signInEventToGraph(
     raw: event.raw,
     metadata: {
       ca: event.ca.label,
+      ...(event.correlationId ? { correlationId: event.correlationId } : {}),
       result: signInResultLabel(event),
       time: event.createdDateTime,
       userDisplayName: event.userDisplayName,
@@ -86,27 +88,31 @@ export function signInEventToGraph(
   }
 
   if (event.deviceDetail && (event.deviceDetail.deviceId || event.deviceDetail.displayName)) {
+    const correlatedDevice = findCorrelatedManagedDevice(existingGraph, event.deviceDetail);
     const deviceKey = event.deviceDetail.deviceId || stableHash(event.deviceDetail.displayName || event.id).toString(16);
-    const deviceNodeId = `device:signin-${deviceKey}`;
+    const deviceNodeId = correlatedDevice ? correlatedDevice.id : `device:signin-${deviceKey}`;
     const compliance =
       event.deviceDetail.isCompliant === true
         ? 'compliant'
         : event.deviceDetail.isCompliant === false
           ? 'noncompliant'
           : undefined;
-    nodes.set(deviceNodeId, {
-      id: deviceNodeId,
-      type: 'device',
-      label: event.deviceDetail.displayName || event.deviceDetail.deviceId || 'Sign-in device',
-      subtitle: [event.deviceDetail.operatingSystem, compliance].filter(Boolean).join(' / ') || undefined,
-      metadata: {
-        compliance,
-        managed: event.deviceDetail.isManaged,
-        os: event.deviceDetail.operatingSystem,
-        signInProjected: true,
-        trustType: event.deviceDetail.trustType,
-      },
-    });
+    if (!correlatedDevice) {
+      nodes.set(deviceNodeId, {
+        id: deviceNodeId,
+        type: 'device',
+        label: event.deviceDetail.displayName || event.deviceDetail.deviceId || 'Sign-in device',
+        subtitle: [event.deviceDetail.operatingSystem, compliance].filter(Boolean).join(' / ') || undefined,
+        metadata: {
+          ...(event.deviceDetail.deviceId ? { azureADDeviceId: event.deviceDetail.deviceId } : {}),
+          compliance,
+          managed: event.deviceDetail.isManaged,
+          os: event.deviceDetail.operatingSystem,
+          signInProjected: true,
+          trustType: event.deviceDetail.trustType,
+        },
+      });
+    }
     edges.push({
       id: `${deviceNodeId}->${eventNodeId}:signedIn`,
       source: deviceNodeId,
@@ -195,7 +201,50 @@ export function replaceSignInEventProjection(
     return true;
   });
 
-  return mergeTenantGraphs({ nodes: retainedNodes, edges: retainedEdges }, signInEventToGraph(event, policyFilter));
+  return mergeTenantGraphs(
+    { nodes: retainedNodes, edges: retainedEdges },
+    signInEventToGraph(event, policyFilter, { nodes: retainedNodes, edges: retainedEdges }),
+  );
+}
+
+function findCorrelatedManagedDevice(
+  existingGraph: TenantGraph | undefined,
+  deviceDetail: NonNullable<SignInEvent['deviceDetail']>,
+): TenantNode | undefined {
+  if (!existingGraph) {
+    return undefined;
+  }
+
+  const incomingId = deviceDetail.deviceId?.trim().toLowerCase();
+  const incomingName = deviceDetail.displayName?.trim().toLowerCase();
+
+  const managedDevices = existingGraph.nodes.filter(
+    (node) => node.type === 'device' && node.metadata?.signInProjected !== true && !node.id.startsWith('device:signin-'),
+  );
+
+  if (incomingId) {
+    const byId = managedDevices.find((device) => {
+      const candidates = [
+        nodeApiId(device),
+        metadataText(device, 'azureADDeviceId'),
+        metadataText(device, 'deviceId'),
+        graphText(device.raw, 'azureADDeviceId'),
+        graphText(device.raw, 'id'),
+      ]
+        .filter((value): value is string => Boolean(value))
+        .map((value) => value.trim().toLowerCase());
+      return candidates.includes(incomingId);
+    });
+    if (byId) {
+      return byId;
+    }
+  }
+
+  if (incomingName) {
+    return managedDevices.find((device) => device.label.trim().toLowerCase() === incomingName);
+  }
+
+  return undefined;
 }
 
 function policyMatchesGraphFilter(

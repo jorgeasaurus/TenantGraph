@@ -11,14 +11,14 @@ export const sampleGuideSteps = [
     id: 'orientation',
     scrollBlock: 'center',
     target: '[data-guide="graph-canvas"]',
-    title: 'Start with the full-bleed topology',
-    body: 'The canvas fills the workspace by default. Drag to rotate, scroll to zoom, click any node or cluster to inspect, or press F to fit.',
+    title: 'Explore the interactive SVG canvas',
+    body: 'Pan the background and scroll to zoom. Drag any node to pin it in place, double-click a node to expand its neighborhood, click +N aggregate pills to reveal more neighbors, or press F to fit.',
   },
   {
     id: 'search',
     scrollBlock: 'center',
     target: '[data-guide="toolbar-search"]',
-    title: 'Press ⌘K / Ctrl+K for the Command Omnibox',
+    title: 'Press ⌘K / Ctrl+K (or /) for the Command Omnibox',
     body: 'Search Macrodata, Kier, Severed Floor, or Mark. Use `path:` to trace connections, `#` for filters, or `>` for commands.',
   },
   {
