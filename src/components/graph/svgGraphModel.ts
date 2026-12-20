@@ -10,6 +10,52 @@ import { isVirtualTenantGroup, metadataText, relationshipLabel } from '../../uti
 import { nodeColors } from '../../utils/typePresentation';
 import { edgeSemanticKey } from './graphVisualPolicy';
 
+function sameMetadataRecord(
+  a?: Record<string, string | number | boolean | null | undefined>,
+  b?: Record<string, string | number | boolean | null | undefined>,
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  const aKeys = a ? Object.keys(a) : [];
+  const bKeys = b ? Object.keys(b) : [];
+  if (aKeys.length !== bKeys.length) {
+    return false;
+  }
+  for (const key of aKeys) {
+    if (a?.[key] !== b?.[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function hasNodeVisualChange(prev: TenantNode, next: TenantNode): boolean {
+  if (prev === next) {
+    return false;
+  }
+  return (
+    prev.label !== next.label ||
+    prev.type !== next.type ||
+    prev.subtitle !== next.subtitle ||
+    prev.iconDataUrl !== next.iconDataUrl ||
+    !sameMetadataRecord(prev.metadata, next.metadata)
+  );
+}
+
+function hasEdgeVisualChange(prev: TenantEdge, next: TenantEdge): boolean {
+  if (prev === next) {
+    return false;
+  }
+  return (
+    prev.type !== next.type ||
+    prev.label !== next.label ||
+    prev.source !== next.source ||
+    prev.target !== next.target ||
+    !sameMetadataRecord(prev.metadata, next.metadata)
+  );
+}
+
 /** Neighbours of one node-type + semantic relation beyond this count fold into a clickable aggregate pill. */
 export const BATCH = 20;
 /** Soft ceiling on canvas object count; expansions defer additional nodes into aggregate pills. */
@@ -788,7 +834,7 @@ export class SvgGraphStore {
             this.removeNodeInternal(key);
             structureChanged = true;
           } else {
-            if (gNode.node.label !== fresh.label || gNode.node.type !== fresh.type) {
+            if (hasNodeVisualChange(gNode.node, fresh)) {
               structureChanged = true;
             }
             gNode.node = fresh;
@@ -798,8 +844,18 @@ export class SvgGraphStore {
       }
 
       for (const [edgeKey, gEdge] of [...this.edges.entries()]) {
-        if (!gEdge.aggregate && !edgeById.has(edgeKey)) {
+        if (gEdge.aggregate) {
+          continue;
+        }
+        const freshEdge = edgeById.get(edgeKey);
+        if (!freshEdge) {
           this.edges.delete(edgeKey);
+          structureChanged = true;
+        } else if (gEdge.edge && hasEdgeVisualChange(gEdge.edge, freshEdge)) {
+          gEdge.edge = freshEdge;
+          gEdge.edgeType = freshEdge.type;
+          gEdge.label = freshEdge.label ?? relationshipLabel(freshEdge);
+          gEdge.semanticKey = edgeSemanticKey(freshEdge);
           structureChanged = true;
         }
       }
@@ -858,10 +914,9 @@ export class SvgGraphStore {
       }
       currentSignInIds.add(node.id);
       const isNewProjection = !this.knownSignInIds.has(node.id);
-      const explicitlySelected = options.selectedNodeId === node.id;
       this.knownSignInIds.add(node.id);
 
-      if (!isNewProjection && !explicitlySelected) {
+      if (!isNewProjection) {
         continue;
       }
       if (this.ensureNode(node, graph)) {

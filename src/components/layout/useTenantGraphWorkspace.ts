@@ -41,24 +41,36 @@ export function createSearchRequestGate() {
 }
 
 export function createExpansionDeduplicator() {
-  const inFlight = new Map<string, { depth: number; promise: Promise<void> }>();
+  const inFlight = new Map<string, { depth: number; promise: Promise<void>; requestId: number }>();
+  const latestRequestByNode = new Map<string, number>();
+  let nextRequestId = 0;
 
   return {
     clear() {
       inFlight.clear();
+      latestRequestByNode.clear();
+      nextRequestId += 1;
     },
-    run(nodeId: string, depth: number, task: () => Promise<void>): Promise<void> {
+    run(
+      nodeId: string,
+      depth: number,
+      task: (isCurrent: () => boolean) => Promise<void>,
+    ): Promise<void> {
       const existing = inFlight.get(nodeId);
       if (existing && existing.depth >= depth) {
         return existing.promise;
       }
 
-      const promise = task().finally(() => {
-        if (inFlight.get(nodeId)?.promise === promise) {
+      const requestId = ++nextRequestId;
+      latestRequestByNode.set(nodeId, requestId);
+      const isCurrent = () => latestRequestByNode.get(nodeId) === requestId;
+
+      const promise = task(isCurrent).finally(() => {
+        if (inFlight.get(nodeId)?.requestId === requestId) {
           inFlight.delete(nodeId);
         }
       });
-      inFlight.set(nodeId, { depth, promise });
+      inFlight.set(nodeId, { depth, promise, requestId });
       return promise;
     },
   };
@@ -166,17 +178,24 @@ export function useTenantGraphWorkspace(client: GraphClient) {
         return;
       }
 
-      return expansionDeduper.run(node.id, targetDepth, async () => {
+      return expansionDeduper.run(node.id, targetDepth, async (isCurrent) => {
         dispatch({ type: 'startExpand', nodeId: node.id });
 
         try {
+          const result = await expandTenantNode(client, node, targetDepth);
+          if (!isCurrent()) {
+            return;
+          }
           dispatch({
             type: 'expandLoaded',
             nodeId: node.id,
             depth: targetDepth,
-            result: await expandTenantNode(client, node, targetDepth),
+            result,
           });
         } catch (expandError) {
+          if (!isCurrent()) {
+            return;
+          }
           dispatch({
             type: 'expandFailed',
             error: expandError instanceof Error ? expandError.message : 'Unable to expand node.',
@@ -252,7 +271,11 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
       try {
         const result = await searchTenantObjects(client, query, visibleTypes);
-        if (!searchGate.isCurrent(requestId) || !shouldTriggerRemoteSearch(searchTermRef.current)) {
+        if (
+          !searchGate.isCurrent(requestId) ||
+          !shouldTriggerRemoteSearch(searchTermRef.current) ||
+          searchTermRef.current.trim() !== query
+        ) {
           return;
         }
         dispatch({
@@ -260,7 +283,11 @@ export function useTenantGraphWorkspace(client: GraphClient) {
           result,
         });
       } catch (searchError) {
-        if (!searchGate.isCurrent(requestId) || !shouldTriggerRemoteSearch(searchTermRef.current)) {
+        if (
+          !searchGate.isCurrent(requestId) ||
+          !shouldTriggerRemoteSearch(searchTermRef.current) ||
+          searchTermRef.current.trim() !== query
+        ) {
           return;
         }
         dispatch({
@@ -274,9 +301,10 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
   const setSearchTerm = useCallback(
     (searchTerm: string) => {
-      if (!shouldTriggerRemoteSearch(searchTerm)) {
+      if (searchTerm.trim() !== searchTermRef.current.trim() || !shouldTriggerRemoteSearch(searchTerm)) {
         searchGate.cancel();
       }
+      searchTermRef.current = searchTerm;
       dispatch({ type: 'setSearchTerm', searchTerm });
     },
     [searchGate],

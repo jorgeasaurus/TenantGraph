@@ -102,9 +102,12 @@ type DragState =
       touch: boolean;
     }
   | {
+      hadPin: boolean;
       key: string;
       mode: 'node';
       moved: boolean;
+      origFx: number | null;
+      origFy: number | null;
       pointerId: number;
       sx: number;
       sy: number;
@@ -1044,12 +1047,17 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     cancelAnimationFrame(animRef.current);
 
     if (nodeEl) {
+      const nodeKey = nodeEl.getAttribute('data-node')!;
+      const existingNode = store.nodes.get(nodeKey);
       dragRef.current = {
+        hadPin: Boolean(existingNode?.pinned),
         mode: 'node',
+        origFx: existingNode?.fx ?? null,
+        origFy: existingNode?.fy ?? null,
         pointerId: event.pointerId,
         sx: event.clientX,
         sy: event.clientY,
-        key: nodeEl.getAttribute('data-node')!,
+        key: nodeKey,
         moved: false,
         touch,
       };
@@ -1260,6 +1268,13 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     svgRef.current?.classList.remove('gr-panning');
     if (drag.mode === 'node') {
       nodeEls.current.get(drag.key)?.classList.remove('gr-dragging');
+      if (drag.moved) {
+        const cancelledNode = store.nodes.get(drag.key);
+        if (cancelledNode) {
+          cancelledNode.fx = drag.hadPin ? drag.origFx : null;
+          cancelledNode.fy = drag.hadPin ? drag.origFy : null;
+        }
+      }
     }
     simRef.current?.alphaTarget(0);
   };

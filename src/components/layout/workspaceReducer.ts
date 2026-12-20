@@ -25,7 +25,6 @@ import {
 import { nodeTypesForZone } from '../../utils/graphZones';
 import { graphZoneDefinitions, type GraphZoneId } from '../../utils/typePresentation';
 import type { GraphLayoutMode } from '../graph/svgGraphModel';
-import { shouldTriggerRemoteSearch } from './omniboxItems';
 
 const defaultResultLimit = 30;
 const resultLimitStep = 30;
@@ -184,9 +183,12 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case 'expandLoaded':
       return {
         ...applyResult(state, action.result),
-        busyNodeId: undefined,
+        busyNodeId: state.busyNodeId === action.nodeId ? undefined : state.busyNodeId,
         expandedDepthByNode: shouldMarkExpanded(action.result)
-          ? { ...state.expandedDepthByNode, [action.nodeId]: action.depth }
+          ? {
+              ...state.expandedDepthByNode,
+              [action.nodeId]: Math.max(state.expandedDepthByNode[action.nodeId] ?? 0, action.depth),
+            }
           : state.expandedDepthByNode,
         lastExpandedNodeId: action.nodeId,
       };
@@ -432,7 +434,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         searchTerm: action.searchTerm,
         remoteResults: [],
-        searching: shouldTriggerRemoteSearch(action.searchTerm) ? state.searching : false,
+        searching: false,
         focusedZoneId: undefined,
         resultLimit: defaultResultLimit,
       };

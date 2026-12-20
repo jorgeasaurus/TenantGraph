@@ -376,5 +376,41 @@ describe('SvgGraphStore focus-first progressive model', () => {
     store.syncFromGraph(graph, { centralNodeId: 'user:mark', selectedNodeId: 'conditionalAccessPolicy:ca-1' });
     expect(store.nodes.has('cloudApp:kier')).toBe(false);
     expect(store.nodes.has('conditionalAccessPolicy:ca-1')).toBe(true);
+
+    // Bugbot #3: Keeping signInEvent:evt-1 selected across a subsequent sync MUST NOT restore pruned neighbors!
+    store.syncFromGraph(graph, { centralNodeId: 'user:mark', selectedNodeId: 'signInEvent:evt-1' });
+    expect(store.nodes.has('cloudApp:kier')).toBe(false);
+  });
+
+  it('Bugbot #2: marks structureChanged when node metadata or iconDataUrl updates in place', () => {
+    const baseGraph: TenantGraph = {
+      nodes: [
+        makeNode('user:mark', 'user', 'Mark Scout'),
+        makeNode('device:d1', 'device', 'MDR-WIN-01', { compliance: 'compliant' }),
+      ],
+      edges: [makeEdge('e1', 'user:mark', 'device:d1', 'primaryUser')],
+    };
+
+    const store = new SvgGraphStore();
+    store.syncFromGraph(baseGraph, { centralNodeId: 'user:mark' });
+
+    // Identical graph produces no unnecessary version bump
+    const unchanged = store.syncFromGraph(baseGraph, { centralNodeId: 'user:mark' });
+    expect(unchanged.structureChanged).toBe(false);
+
+    // Updating compliance metadata or iconDataUrl marks structureChanged so canvas re-renders
+    const updatedGraph: TenantGraph = {
+      nodes: [
+        { ...baseGraph.nodes[0], iconDataUrl: 'data:image/png;base64,AAA=' },
+        makeNode('device:d1', 'device', 'MDR-WIN-01', { compliance: 'noncompliant' }),
+      ],
+      edges: baseGraph.edges,
+    };
+    const updated = store.syncFromGraph(updatedGraph, { centralNodeId: 'user:mark' });
+    expect(updated.structureChanged).toBe(true);
+    const refreshedDevice = store.nodes.get('device:d1');
+    expect(refreshedDevice?.type === 'object' ? refreshedDevice.node.metadata?.compliance : null).toBe(
+      'noncompliant',
+    );
   });
 });

@@ -422,6 +422,63 @@ describe('Claude Fable re-review fixes (H1, H2, M2, M9, M12)', () => {
     );
     expect(matches.map((node) => node.id)).toEqual(['app:kier']);
   });
+
+  it('Bugbot #4: deeper expansion invalidates shallower in-flight expansion and reducer never downgrades depth', async () => {
+    const deduper = createExpansionDeduplicator();
+    let resolveShallow!: () => void;
+    let resolveDeep!: () => void;
+    let shallowStillCurrent: boolean | undefined;
+    let deepStillCurrent: boolean | undefined;
+
+    const pShallow = deduper.run('user:mark', 1, async (isCurrent) => {
+      await new Promise<void>((resolve) => {
+        resolveShallow = resolve;
+      });
+      shallowStillCurrent = isCurrent();
+    });
+
+    const pDeep = deduper.run('user:mark', 2, async (isCurrent) => {
+      await new Promise<void>((resolve) => {
+        resolveDeep = resolve;
+      });
+      deepStillCurrent = isCurrent();
+    });
+
+    resolveDeep();
+    await pDeep;
+    resolveShallow();
+    await pShallow;
+
+    expect(deepStillCurrent).toBe(true);
+    expect(shallowStillCurrent).toBe(false);
+
+    // Reducer also protects against depth downgrade
+    let state = workspaceReducer(initialWorkspaceState(), {
+      type: 'expandLoaded',
+      nodeId: 'user:mark',
+      depth: 2,
+      result: { graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark' }], edges: [] }, warnings: [] },
+    });
+    expect(state.expandedDepthByNode['user:mark']).toBe(2);
+
+    state = workspaceReducer(state, {
+      type: 'expandLoaded',
+      nodeId: 'user:mark',
+      depth: 1,
+      result: { graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark' }], edges: [] }, warnings: [] },
+    });
+    expect(state.expandedDepthByNode['user:mark']).toBe(2);
+  });
+
+  it('Bugbot #1: changing searchTerm clears searching state immediately so stale queries cannot overwrite results', () => {
+    let state = workspaceReducer(initialWorkspaceState(), { type: 'setSearchTerm', searchTerm: 'mark' });
+    state = workspaceReducer(state, { type: 'startSearch' });
+    expect(state.searching).toBe(true);
+
+    state = workspaceReducer(state, { type: 'setSearchTerm', searchTerm: 'helly' });
+    expect(state.searching).toBe(false);
+    expect(state.remoteResults).toEqual([]);
+  });
 });
 
 function signInEvent(id: string, errorCode: number, conditionalAccessStatus: string): SignInEvent {
