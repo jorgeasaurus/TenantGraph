@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TenantGraph, TenantNode } from '../../models/tenantGraph';
 import { isVirtualTenantGroup, metadataText, stableHash } from '../../utils/graphUtils';
+import { pixelsPerWorldUnit } from './graphCamera';
 import { iconColor } from './nodeIcons';
 
 export type GraphLabelData = {
@@ -41,19 +42,22 @@ export type PositionedGraphLabel = GraphLabelBox & {
 export type GraphLabelTelemetry = {
   fadedLabelCount: number;
   labelBoxes: GraphLabelBox[];
+  labelOverlapCount: number;
   totalLabelCount: number;
   visibleLabelCount: number;
 };
 
 export type ComputeVisibleLabelsOptions = {
   camera: THREE.Camera;
-  cameraDistance: number;
+  cameraDistance?: number;
   centralNodeId?: string;
   degrees?: ReadonlyMap<string, number>;
   focusedZoneNodeIds?: ReadonlySet<string>;
   graph: TenantGraph;
   hoverNodeId?: string;
+  occupiedBoxes?: ReadonlyArray<{ height: number; width: number; x: number; y: number }>;
   positions: ReadonlyMap<string, THREE.Vector3>;
+  primaryFocusNodeIds?: ReadonlySet<string>;
   relationshipDistances?: ReadonlyMap<string, number>;
   selectedNodeId?: string;
   viewportHeight: number;
@@ -83,12 +87,13 @@ export function computeVisibleLabels(
 ): ComputedLabelLayout {
   const {
     camera,
-    cameraDistance,
     centralNodeId,
     focusedZoneNodeIds,
     graph,
     hoverNodeId,
+    occupiedBoxes,
     positions,
+    primaryFocusNodeIds,
     relationshipDistances,
     selectedNodeId,
     viewportHeight,
@@ -101,6 +106,7 @@ export function computeVisibleLabels(
       telemetry: {
         fadedLabelCount: 0,
         labelBoxes: [],
+        labelOverlapCount: 0,
         totalLabelCount: graph.nodes.length,
         visibleLabelCount: 0,
       },
@@ -110,8 +116,13 @@ export function computeVisibleLabels(
   const degrees = options.degrees ?? computeNodeDegrees(graph);
   const hasZoneFocus = Boolean(focusedZoneNodeIds && focusedZoneNodeIds.size > 0);
   const hasRelationshipFocus = Boolean(selectedNodeId && relationshipDistances && relationshipDistances.size > 0);
-  const maxVisibleLabels = adaptiveLabelBudget(viewportWidth, viewportHeight, cameraDistance);
-  const showDetailSubtitles = cameraDistance < 190;
+  const pxPerUnit =
+    camera instanceof THREE.OrthographicCamera
+      ? pixelsPerWorldUnit(camera, viewportHeight)
+      : estimatePerspectivePxPerUnit(camera, viewportHeight, options.cameraDistance ?? 320);
+
+  const maxVisibleLabels = adaptiveLabelBudget(viewportWidth, viewportHeight, pxPerUnit);
+  const showDetailSubtitles = pxPerUnit >= 1.1;
 
   type Candidate = {
     accentColor: string;
@@ -165,6 +176,7 @@ export function computeVisibleLabels(
     const selected = node.id === selectedNodeId;
     const hovered = node.id === hoverNodeId;
     const central = node.id === centralNodeId;
+    const inPrimaryFocus = Boolean(primaryFocusNodeIds?.has(node.id));
     const distance = relationshipDistances?.get(node.id);
     const inFocusedZone = !hasZoneFocus || Boolean(focusedZoneNodeIds?.has(node.id));
     const degree = degrees.get(node.id) ?? 0;
@@ -175,6 +187,7 @@ export function computeVisibleLabels(
       distance,
       hovered,
       inFocusedZone,
+      inPrimaryFocus,
       node,
       selected,
       statusBadge,
@@ -182,23 +195,23 @@ export function computeVisibleLabels(
 
     const text = shortenLabel(node.label, selected || hovered ? 30 : 22);
     const subtitle =
-      (selected || hovered || (showDetailSubtitles && distance === 1)) && node.subtitle
+      (selected || hovered || (showDetailSubtitles && (distance === 1 || inPrimaryFocus))) && node.subtitle
         ? shortenLabel(node.subtitle, 26)
         : undefined;
     const badgeText = statusBadge?.label;
     const width = estimateLabelWidth(text, badgeText, subtitle, selected || hovered);
     const height = subtitle ? 34 : selected || hovered ? 24 : 21;
 
-    const worldToCamDist = Math.max(12, camera.position.distanceTo(position));
     const worldRadius = selected ? 17 : central ? 15 : 11;
     const radiusPx =
-      camera instanceof THREE.PerspectiveCamera
-        ? clamp((worldRadius * focalPx) / worldToCamDist, 7, 26)
-        : clamp(worldRadius * (camera instanceof THREE.OrthographicCamera ? camera.zoom : 1), 7, 26);
+      camera instanceof THREE.OrthographicCamera
+        ? clamp(worldRadius * pxPerUnit, 8, 28)
+        : clamp((worldRadius * focalPx) / Math.max(12, camera.position.distanceTo(position)), 7, 26);
 
     const dimmed =
       !selected &&
       !hovered &&
+      !inPrimaryFocus &&
       ((hasRelationshipFocus && (distance === undefined || distance > 2)) || !inFocusedZone);
 
     candidates.push({
@@ -210,7 +223,7 @@ export function computeVisibleLabels(
       height,
       hovered,
       node,
-      opacity: selected || hovered ? 1 : dimmed ? 0.65 : 0.94,
+      opacity: selected || hovered || inPrimaryFocus ? 1 : dimmed ? 0.65 : 0.94,
       priority,
       radiusPx,
       selected,
@@ -226,7 +239,15 @@ export function computeVisibleLabels(
       first.node.id.localeCompare(second.node.id),
   );
 
-  const acceptedBoxes: Array<{ height: number; width: number; x: number; y: number }> = [];
+  // Pre-seed occupancy with any zone/lane header boxes so node labels never collide with headers
+  const acceptedBoxes: Array<{ height: number; width: number; x: number; y: number }> = occupiedBoxes
+    ? occupiedBoxes.map((box) => ({
+        height: box.height + labelCollisionPadding,
+        width: box.width + labelCollisionPadding,
+        x: box.x - labelCollisionPadding / 2,
+        y: box.y - labelCollisionPadding / 2,
+      }))
+    : [];
   const acceptedLabels: PositionedGraphLabel[] = [];
   const labelBoxes: GraphLabelBox[] = [];
 
@@ -292,6 +313,7 @@ export function computeVisibleLabels(
     telemetry: {
       fadedLabelCount: 0,
       labelBoxes,
+      labelOverlapCount: countOverlappingBoxes(labelBoxes),
       totalLabelCount: graph.nodes.length,
       visibleLabelCount: acceptedLabels.length,
     },
@@ -301,14 +323,14 @@ export function computeVisibleLabels(
 export function adaptiveLabelBudget(
   viewportWidth: number,
   viewportHeight: number,
-  cameraDistance: number,
+  pxPerUnit: number,
 ): number {
   const area = Math.max(1, viewportWidth * viewportHeight);
   const baseBudget = clamp(Math.floor(area / 14500), 12, 64);
-  if (cameraDistance < 160) {
+  if (pxPerUnit >= 1.35) {
     return clamp(Math.round(baseBudget * 1.5), 18, 84);
   }
-  if (cameraDistance < 280) {
+  if (pxPerUnit >= 0.72) {
     return clamp(Math.round(baseBudget * 1.2), 14, 72);
   }
   return baseBudget;
@@ -324,6 +346,33 @@ export function boxesOverlap(
     first.y < second.y + second.height &&
     first.y + first.height > second.y
   );
+}
+
+export function countOverlappingBoxes(
+  boxes: ReadonlyArray<{ height: number; width: number; x: number; y: number }>,
+): number {
+  let overlaps = 0;
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      if (boxesOverlap(boxes[i], boxes[j])) {
+        overlaps += 1;
+      }
+    }
+  }
+  return overlaps;
+}
+
+function estimatePerspectivePxPerUnit(
+  camera: THREE.Camera,
+  viewportHeight: number,
+  cameraDistance: number,
+): number {
+  const fovRad =
+    camera instanceof THREE.PerspectiveCamera
+      ? THREE.MathUtils.degToRad(camera.fov || 48)
+      : Math.PI / 4;
+  const visibleHeightWorld = 2 * Math.max(12, cameraDistance) * Math.tan(fovRad / 2);
+  return viewportHeight / Math.max(1, visibleHeightWorld);
 }
 
 function findNonOverlappingSlot(
@@ -362,6 +411,7 @@ function computeLabelPriority(input: {
   distance?: number;
   hovered: boolean;
   inFocusedZone: boolean;
+  inPrimaryFocus: boolean;
   node: TenantNode;
   selected: boolean;
   statusBadge?: { label: string; tone: 'danger' | 'info' | 'success' | 'warning' };
@@ -375,6 +425,9 @@ function computeLabelPriority(input: {
 
   let score = 120;
 
+  if (input.inPrimaryFocus) {
+    score = Math.max(score, 890);
+  }
   if (input.central) {
     score = Math.max(score, 840);
   }
@@ -393,7 +446,6 @@ function computeLabelPriority(input: {
     score = Math.max(score, 710);
   }
 
-  // High-degree hubs receive strong overview visibility so dense tenants stay legible
   const hubScore = 380 + Math.min(280, input.degree * 16);
   if (input.degree >= 2) {
     score = Math.max(score, hubScore);

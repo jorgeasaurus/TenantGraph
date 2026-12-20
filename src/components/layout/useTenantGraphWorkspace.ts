@@ -6,6 +6,7 @@ import { loadTenantOverview, searchTenantObjects } from '../../graph/tenantGraph
 import type { SignInEvent } from '../../models/signInLog';
 import type { TenantNode, TenantNodeType, TenantRelationshipType } from '../../models/tenantGraph';
 import { nodeExpansionState } from '../../utils/graphUtils';
+import type { GraphLayoutMode } from '../graph/graphLayout';
 import { initialWorkspaceState, workspaceReducer } from './workspaceReducer';
 import { selectWorkspaceDerived } from './workspaceSelectors';
 
@@ -99,6 +100,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
   return {
     actions: {
+      centerOnNode: (nodeId: string) => dispatch({ type: 'centerOnNode', nodeId }),
       closeInspector: () => dispatch({ type: 'closeInspector' }),
       expandNode,
       loadGraph,
@@ -110,6 +112,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
       selectNode,
       setDepth: (depth: number) => dispatch({ type: 'setDepth', depth }),
       setFocusDepth: (focusDepth: number) => dispatch({ type: 'setFocusDepth', focusDepth }),
+      setLayoutMode: (layoutMode: GraphLayoutMode) => dispatch({ type: 'setLayoutMode', layoutMode }),
       setPathTarget: (targetId: string) => dispatch({ type: 'setPathTarget', targetId }),
       setSearchTerm: (searchTerm: string) => dispatch({ type: 'setSearchTerm', searchTerm }),
       showMoreGraphObjects: () =>

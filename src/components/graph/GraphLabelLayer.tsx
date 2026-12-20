@@ -3,7 +3,7 @@ import type { PositionedGraphLabel } from './graphLabelVisibility';
 
 export type PositionedZoneHeader = {
   color: string;
-  count: number;
+  count?: number;
   id: string;
   label: string;
   x: number;
@@ -19,7 +19,7 @@ type GraphLabelLayerProps = {
 };
 
 const maxPooledLabels = 90;
-const maxPooledZones = 12;
+const maxPooledZones = 16;
 
 export function GraphLabelLayer({ ref }: GraphLabelLayerProps) {
   const labelHostRef = useRef<HTMLDivElement>(null);
@@ -80,7 +80,7 @@ function syncZoneHeaders(
     const zone = zones[i];
     const dot = el.firstChild as HTMLSpanElement;
     const text = el.lastChild as HTMLSpanElement;
-    const nextText = `${zone.label} (${zone.count})`;
+    const nextText = zone.count !== undefined ? `${zone.label} (${zone.count})` : zone.label;
 
     if (el.style.display !== 'inline-flex') {
       el.style.display = 'inline-flex';
@@ -154,7 +154,11 @@ function syncNodeLabels(
     el.style.opacity = String(label.opacity);
     el.dataset.selected = label.selected ? 'true' : 'false';
     el.dataset.hovered = label.hovered ? 'true' : 'false';
-    el.style.borderColor = label.selected ? '#f8fbff' : label.hovered ? label.accentColor : 'rgba(148, 163, 184, 0.32)';
+    el.style.borderColor = label.selected
+      ? '#f8fbff'
+      : label.hovered
+        ? label.accentColor
+        : 'rgba(148, 163, 184, 0.32)';
     dot.style.backgroundColor = label.accentColor;
 
     if (title.textContent !== label.text) {

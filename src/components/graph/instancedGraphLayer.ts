@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import type { TenantEdge, TenantGraph, TenantNode } from '../../models/tenantGraph';
 import { stableHash } from '../../utils/graphUtils';
-import type { GraphZone } from './graphLayout';
+import type {
+  CausalLaneGuide,
+  GraphZone,
+  HopRingGuide,
+  ResolvedGraphLayoutMode,
+} from './graphLayout';
 import {
   buildRelationshipDistances,
   directionEndpoints,
@@ -36,6 +41,7 @@ export type FocusUpdateState = {
   focusedZoneId?: string;
   hoveredEdgeId?: string;
   hoveredNodeId?: string;
+  primaryFocusNodeIds?: readonly string[];
   selectedEdgeId?: string;
   selectedNodeId?: string;
 };
@@ -106,7 +112,7 @@ const arrowStyleToId: Record<EdgeArrowStyle, number> = {
   none: -1,
 };
 
-const edgeCurveSegments = 12;
+const edgeCurveSegments = 14;
 const maxMediaSlots = 64;
 const mediaGridSize = 8;
 const mediaCellPx = 128;
@@ -120,17 +126,20 @@ export function createInstancedGraphLayer(
   zones: readonly GraphZone[],
   initialFocus: FocusUpdateState,
   getImage: (nodeId: string) => HTMLImageElement | undefined,
+  options: {
+    laneGuides?: readonly CausalLaneGuide[];
+    mode?: ResolvedGraphLayoutMode;
+    ringGuides?: readonly HopRingGuide[];
+  } = {},
 ): InstancedGraphLayer {
+  const mode: ResolvedGraphLayoutMode = options.mode ?? 'hopRing';
   const group = new THREE.Group();
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const positionedNodes = graph.nodes.filter((node) => positions.has(node.id));
-  const nodeIndexById = new Map<string, number>();
-  positionedNodes.forEach((node, index) => nodeIndexById.set(node.id, index));
-
   const viewportUniform = { value: new THREE.Vector2(1280, 720) };
   const ownedDisposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Batched semantic zones (1 fill draw call + 1 border draw call)
+  // 1. Batched XY semantic zones (1 fill draw call + 1 border draw call)
   const zoneBundle = buildZoneBatches(zones);
   if (zoneBundle.fillMesh) {
     group.add(zoneBundle.fillMesh);
@@ -141,8 +150,15 @@ export function createInstancedGraphLayer(
     ownedDisposables.push(zoneBundle.borderLines.geometry, zoneBundle.borderLines.material as THREE.Material);
   }
 
-  // 2. Batched curved edge ribbons + instanced arrowheads + instanced semantic midpoint glyphs
-  const edgeBundle = buildEdgeBatches(graph.edges, positions, nodeById, viewportUniform);
+  // 2. Batched XY hop-ring / causal-lane guides (0 or 1 draw call)
+  const guideLines = buildGuideBatch(options.ringGuides ?? [], options.laneGuides ?? []);
+  if (guideLines) {
+    group.add(guideLines);
+    ownedDisposables.push(guideLines.geometry, guideLines.material as THREE.Material);
+  }
+
+  // 3. Batched curved XY edge ribbons + instanced arrowheads + instanced semantic midpoint glyphs
+  const edgeBundle = buildEdgeBatches(graph.edges, positions, nodeById, viewportUniform, mode);
   if (edgeBundle.ribbonMesh) {
     group.add(edgeBundle.ribbonMesh);
     ownedDisposables.push(edgeBundle.ribbonMesh.geometry, edgeBundle.ribbonMesh.material as THREE.Material);
@@ -156,14 +172,14 @@ export function createInstancedGraphLayer(
     ownedDisposables.push(edgeBundle.glyphMesh.geometry, edgeBundle.glyphMesh.material as THREE.Material);
   }
 
-  // 3. Instanced crisp analytical node cards (1 draw call for all nodes)
+  // 4. Instanced crisp analytical node cards (1 draw call for all nodes)
   const nodeBundle = buildNodeBatch(positionedNodes, positions);
   if (nodeBundle.mesh) {
     group.add(nodeBundle.mesh);
     ownedDisposables.push(nodeBundle.mesh.geometry, nodeBundle.mesh.material as THREE.Material);
   }
 
-  // 4. Instanced media overlay atlas for loaded user photos / app icons (0 or 1 draw call)
+  // 5. Instanced media overlay atlas for loaded user photos / app icons (0 or 1 draw call)
   const mediaBundle = buildMediaBatch(positionedNodes.length);
   group.add(mediaBundle.mesh);
   ownedDisposables.push(mediaBundle.mesh.geometry, mediaBundle.mesh.material as THREE.Material);
@@ -221,12 +237,11 @@ export function createInstancedGraphLayer(
 
       mediaBundle.centers[instanceIndex * 3] = position.x;
       mediaBundle.centers[instanceIndex * 3 + 1] = position.y;
-      mediaBundle.centers[instanceIndex * 3 + 2] = position.z;
+      mediaBundle.centers[instanceIndex * 3 + 2] = position.z + 0.4;
       mediaBundle.slots[instanceIndex] = slot;
       mediaBundle.scales[instanceIndex] = nodeBundle.scales[nodeIndex] ?? 22;
       mediaBundle.opacities[instanceIndex] = nodeBundle.opacities[nodeIndex] ?? 0.97;
 
-      // Hide fallback vector glyph in nodeCards for nodes with a loaded photo/app icon
       nodeBundle.glyphIndices[nodeIndex] = -1;
       changed = true;
     }
@@ -253,6 +268,8 @@ export function createInstancedGraphLayer(
     const focusedZone = focus.focusedZoneId ? zones.find((zone) => zone.id === focus.focusedZoneId) : undefined;
     const focusedZoneNodeIds = new Set(focusedZone?.nodeIds ?? []);
     const hasZoneFocus = Boolean(focusedZone && focusedZoneNodeIds.size > 0);
+    const primaryFocusSet = new Set(focus.primaryFocusNodeIds ?? []);
+    const hasPrimaryFocus = primaryFocusSet.size > 0;
 
     // Update zone opacity in-place
     if (zoneBundle.fillOpacityAttr && zoneBundle.borderOpacityAttr) {
@@ -274,21 +291,24 @@ export function createInstancedGraphLayer(
         const isSelected = node.id === focus.selectedNodeId;
         const isHovered = node.id === focus.hoveredNodeId;
         const isCentral = node.id === focus.centralNodeId;
+        const isPrimaryFocus = primaryFocusSet.has(node.id);
         const distance = relationshipDistances.get(node.id);
         const relevance = nodeRelevanceOpacity(distance, hasRelationshipFocus);
         const dimmedByZone = hasZoneFocus && !focusedZoneNodeIds.has(node.id);
-        const opacity = isSelected || isHovered
+        const dimmedByCausal = hasPrimaryFocus && !isPrimaryFocus && !isSelected && !isHovered;
+        const opacity = isSelected || isHovered || isPrimaryFocus
           ? 1
           : dimmedByZone
             ? 0.14
-            : nodeDisplayOpacity(relevance, isCentral);
-        const scale = isSelected ? 33 : isHovered ? 29 : isCentral ? 27 : 22;
+            : dimmedByCausal
+              ? Math.min(0.22, relevance)
+              : nodeDisplayOpacity(relevance, isCentral);
+        const scale = isSelected ? 33 : isHovered ? 29 : isPrimaryFocus || isCentral ? 27 : 22;
 
         nodeBundle.opacities[i] = opacity;
         nodeBundle.scales[i] = scale;
         nodeBundle.states[i * 3] = isSelected ? 1 : 0;
         nodeBundle.states[i * 3 + 1] = isHovered ? 1 : 0;
-        // states[i * 3 + 2] (hasSignal) stays unchanged from build
       }
       nodeBundle.opacityAttr.needsUpdate = true;
       nodeBundle.scaleAttr.needsUpdate = true;
@@ -306,7 +326,6 @@ export function createInstancedGraphLayer(
       mediaBundle.scaleAttr.needsUpdate = true;
     }
 
-    // Helper for consistent edge focus opacity
     const computeEdgeOpacity = (edge: TenantEdge, visual: EdgeVisual): number => {
       const isDirectActive =
         edge.id === focus.selectedEdgeId ||
@@ -315,22 +334,24 @@ export function createInstancedGraphLayer(
         edge.target === focus.selectedNodeId ||
         edge.source === focus.hoveredNodeId ||
         edge.target === focus.hoveredNodeId;
+      const inPrimaryFocus =
+        hasPrimaryFocus && primaryFocusSet.has(edge.source) && primaryFocusSet.has(edge.target);
       const inFocusedZone = focusedZoneNodeIds.has(edge.source) && focusedZoneNodeIds.has(edge.target);
       const relevance = edgeRelevanceOpacity(edge, relationshipDistances, hasRelationshipFocus);
       const dimmed =
-        (hasRelationshipFocus && relevance <= 0.15 && !isDirectActive) ||
+        (hasPrimaryFocus && !inPrimaryFocus && !isDirectActive) ||
+        (hasRelationshipFocus && relevance <= 0.15 && !isDirectActive && !inPrimaryFocus) ||
         (hasZoneFocus && !inFocusedZone && !isDirectActive);
 
       if (dimmed) {
         return visual.dimOpacity;
       }
-      if (isDirectActive) {
+      if (isDirectActive || inPrimaryFocus) {
         return visual.activeOpacity;
       }
       return Math.min(visual.opacity, relevance);
     };
 
-    // Update curved edge ribbon opacities in-place
     if (edgeBundle.ribbonOpacityAttr) {
       for (const slice of edgeBundle.ribbonSlices) {
         const opacity = computeEdgeOpacity(slice.edge, slice.visual);
@@ -339,7 +360,6 @@ export function createInstancedGraphLayer(
       edgeBundle.ribbonOpacityAttr.needsUpdate = true;
     }
 
-    // Update directional arrow opacities in-place
     if (edgeBundle.arrowOpacityAttr) {
       for (let i = 0; i < edgeBundle.arrowMeta.length; i += 1) {
         const { edge, visual } = edgeBundle.arrowMeta[i];
@@ -348,7 +368,6 @@ export function createInstancedGraphLayer(
       edgeBundle.arrowOpacityAttr.needsUpdate = true;
     }
 
-    // Update midpoint semantic glyph opacities in-place
     if (edgeBundle.glyphOpacityAttr) {
       for (let i = 0; i < edgeBundle.glyphMeta.length; i += 1) {
         const { edge, visual } = edgeBundle.glyphMeta[i];
@@ -359,14 +378,16 @@ export function createInstancedGraphLayer(
     }
   };
 
-  // Apply initial focus + pack any already-loaded images
   updateFocus(initialFocus);
   syncMedia(getImage);
 
   let drawObjectCount = 0;
   group.traverse((child) => {
     if (
-      (child instanceof THREE.Mesh || child instanceof THREE.Line || child instanceof THREE.LineSegments || child instanceof THREE.Sprite) &&
+      (child instanceof THREE.Mesh ||
+        child instanceof THREE.Line ||
+        child instanceof THREE.LineSegments ||
+        child instanceof THREE.Sprite) &&
       child.visible
     ) {
       drawObjectCount += 1;
@@ -421,11 +442,12 @@ function buildZoneBatches(zones: readonly GraphZone[]) {
     scratchColor.set(zone.color);
     const fillStart = fillPositions.length / 3;
     const centerIndex = fillStart;
-    fillPositions.push(zone.center.x, -14, zone.center.z);
+    // Flat XY plane at z = -12
+    fillPositions.push(zone.center.x, zone.center.y, -12);
     fillColors.push(scratchColor.r, scratchColor.g, scratchColor.b);
 
     for (const point of zone.boundary) {
-      fillPositions.push(point.x, -14, point.z);
+      fillPositions.push(point.x, point.y, -12);
       fillColors.push(scratchColor.r, scratchColor.g, scratchColor.b);
     }
 
@@ -439,7 +461,7 @@ function buildZoneBatches(zones: readonly GraphZone[]) {
     for (let i = 0; i < zone.boundary.length; i += 1) {
       const a = zone.boundary[i];
       const b = zone.boundary[(i + 1) % zone.boundary.length];
-      borderPositions.push(a.x, -13.8, a.z, b.x, -13.8, b.z);
+      borderPositions.push(a.x, a.y, -11.5, b.x, b.y, -11.5);
       borderColors.push(
         scratchColor.r,
         scratchColor.g,
@@ -518,11 +540,71 @@ function buildZoneBatches(zones: readonly GraphZone[]) {
   };
 }
 
+function buildGuideBatch(
+  ringGuides: readonly HopRingGuide[],
+  laneGuides: readonly CausalLaneGuide[],
+): THREE.LineSegments | undefined {
+  const positions: number[] = [];
+
+  // Dashed concentric hop rings in XY plane (z = -10)
+  for (const ring of ringGuides) {
+    if (ring.radius <= 0) {
+      continue;
+    }
+    const dashPairs = Math.max(48, Math.min(128, Math.round(ring.radius / 3.2)));
+    const step = (Math.PI * 2) / dashPairs;
+    for (let i = 0; i < dashPairs; i += 1) {
+      const a0 = i * step;
+      const a1 = a0 + step * 0.56;
+      positions.push(
+        Math.cos(a0) * ring.radius,
+        Math.sin(a0) * ring.radius,
+        -10,
+        Math.cos(a1) * ring.radius,
+        Math.sin(a1) * ring.radius,
+        -10,
+      );
+    }
+  }
+
+  // Dashed vertical causal-flow lane guides in XY plane (z = -10)
+  for (const lane of laneGuides) {
+    const minY = lane.minY - 36;
+    const maxY = lane.maxY + 42;
+    const span = Math.max(40, maxY - minY);
+    const dashStep = 22;
+    const count = Math.ceil(span / dashStep);
+    for (let i = 0; i < count; i += 1) {
+      const y0 = minY + i * dashStep;
+      const y1 = Math.min(maxY, y0 + dashStep * 0.55);
+      positions.push(lane.x, y0, -10, lane.x, y1, -10);
+    }
+  }
+
+  if (positions.length === 0) {
+    return undefined;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const material = new THREE.LineBasicMaterial({
+    blending: THREE.NormalBlending,
+    color: '#475569',
+    depthWrite: false,
+    opacity: 0.36,
+    transparent: true,
+  });
+  const lines = new THREE.LineSegments(geometry, material);
+  lines.renderOrder = renderLayers.clusters + 2;
+  return lines;
+}
+
 function buildEdgeBatches(
   edges: readonly TenantEdge[],
   positions: ReadonlyMap<string, THREE.Vector3>,
   nodeById: ReadonlyMap<string, TenantNode>,
   viewportUniform: { value: THREE.Vector2 },
+  mode: ResolvedGraphLayoutMode,
 ) {
   const edgeCurves = new Map<string, EdgeCurveHitData>();
   const ribbonPositions: number[] = [];
@@ -604,10 +686,10 @@ function buildEdgeBatches(
 
     const visual = edgeVisual(edge);
     scratchColor.set(visual.color);
-    const curve = createEdgeCurve(source, target, edge.id);
+    const curve = createEdgeCurve(source, target, edge.id, mode);
     const spinePoints = curve.getPoints(edgeCurveSegments);
 
-    // Keep compact 7-point curve for ultra-fast screen-space hit-testing
+    // Compact 8-point polyline for fast 2D screen-space edge hit-testing
     edgeCurves.set(edge.id, {
       edge,
       points: [
@@ -618,6 +700,7 @@ function buildEdgeBatches(
         spinePoints[8],
         spinePoints[10],
         spinePoints[12],
+        spinePoints[14],
       ],
     });
 
@@ -636,7 +719,6 @@ function buildEdgeBatches(
 
     ribbonSlices.push({ edge, startVertex, vertexCount, visual });
 
-    // Directional arrowhead instance
     const sourceNode = nodeById.get(edge.source);
     const targetNode = nodeById.get(edge.target);
     const endpoints = directionEndpoints(edge, source, target, sourceNode, targetNode);
@@ -655,25 +737,23 @@ function buildEdgeBatches(
         tangent.normalize();
       }
 
-      arrowCenters.push(arrowPos.x, arrowPos.y, arrowPos.z);
+      arrowCenters.push(arrowPos.x, arrowPos.y, arrowPos.z + 0.1);
       arrowTangents.push(tangent.x, tangent.y, tangent.z);
       arrowColors.push(scratchColor.r, scratchColor.g, scratchColor.b);
       arrowStyles.push(arrowStyleId, visual.width);
       arrowMeta.push({ edge, visual });
     }
 
-    // Semantic midpoint badge glyph instance
     const glyphIndex = edgeGlyphToIndex[visual.glyph];
     if (glyphIndex !== undefined) {
       const midPos = curve.getPoint(0.5);
-      glyphCenters.push(midPos.x, midPos.y, midPos.z);
+      glyphCenters.push(midPos.x, midPos.y, midPos.z + 0.2);
       glyphColors.push(scratchColor.r, scratchColor.g, scratchColor.b);
       glyphIndices.push(glyphIndex);
       glyphMeta.push({ edge, visual });
     }
   }
 
-  // Build curved ribbon Mesh (1 draw call)
   let ribbonMesh: THREE.Mesh | undefined;
   const ribbonVertCount = ribbonPositions.length / 3;
   const ribbonOpacities = new Float32Array(ribbonVertCount).fill(0.7);
@@ -751,25 +831,20 @@ function buildEdgeBatches(
 
           float dashMask = 1.0;
           if (vPatternId > 0.5 && vPatternId < 1.5) {
-            // shortDash (target:exclude, reportOnlyFailure)
             float m = mod(vArcLength, 9.5);
             dashMask = smoothstep(0.0, 0.5, m) * (1.0 - smoothstep(5.2, 5.8, m));
           } else if (vPatternId >= 1.5 && vPatternId < 2.5) {
-            // mediumDash (member / memberOf)
             float m = mod(vArcLength, 14.2);
             dashMask = smoothstep(0.0, 0.5, m) * (1.0 - smoothstep(8.0, 8.6, m));
           } else if (vPatternId >= 2.5 && vPatternId < 3.5) {
-            // longDash (scopeTag, accessed)
             float m = mod(vArcLength, 18.0);
             dashMask = smoothstep(0.0, 0.5, m) * (1.0 - smoothstep(11.6, 12.2, m));
           } else if (vPatternId >= 3.5 && vPatternId < 4.5) {
-            // dotDash (filteredBy:include)
             float m = mod(vArcLength, 16.0);
             float longSeg = smoothstep(0.0, 0.45, m) * (1.0 - smoothstep(6.6, 7.2, m));
             float dotSeg = smoothstep(9.8, 10.2, m) * (1.0 - smoothstep(12.0, 12.5, m));
             dashMask = max(longSeg, dotSeg);
           } else if (vPatternId >= 4.5) {
-            // dotted (filteredBy:exclude, notApplied, detectedApp)
             float m = mod(vArcLength, 6.4);
             dashMask = smoothstep(0.0, 0.45, m) * (1.0 - smoothstep(2.0, 2.5, m));
           }
@@ -787,7 +862,6 @@ function buildEdgeBatches(
     ribbonMesh.renderOrder = renderLayers.edges;
   }
 
-  // Build instanced directional arrowheads (1 draw call)
   let arrowMesh: THREE.InstancedMesh | undefined;
   const arrowCount = arrowMeta.length;
   const arrowOpacities = new Float32Array(arrowCount).fill(0.8);
@@ -865,23 +939,19 @@ function buildEdgeBatches(
           float alpha = 0.0;
 
           if (vStyleId < 0.5) {
-            // 0: filled crisp triangle pointing +X
             float slope = (0.78 - p.x) * 0.62;
             float inside = step(-0.62, p.x) * step(p.x, 0.78) * (1.0 - smoothstep(slope - 0.12, slope + 0.06, abs(p.y)));
             alpha = inside;
           } else if (vStyleId < 1.5) {
-            // 1: hollow outlined triangle
             float slope = (0.78 - p.x) * 0.64;
             float outer = step(-0.62, p.x) * step(p.x, 0.78) * (1.0 - smoothstep(slope - 0.1, slope + 0.06, abs(p.y)));
             float innerSlope = (0.34 - p.x) * 0.64;
             float inner = step(-0.38, p.x) * step(p.x, 0.34) * (1.0 - smoothstep(innerSlope - 0.08, innerSlope + 0.06, abs(p.y)));
             alpha = clamp(outer - inner * 0.85, 0.0, 1.0);
           } else if (vStyleId < 2.5) {
-            // 2: open chevron '>'
             float d = sdChevron(p, 0.55, 0.72);
             alpha = 1.0 - smoothstep(0.14, 0.28, d);
           } else {
-            // 3: double chevron '>>' (CA blockedBy)
             float d1 = sdChevron(p, 0.74, 0.74);
             float d2 = sdChevron(p, 0.08, 0.74);
             float d = min(d1, d2);
@@ -899,7 +969,6 @@ function buildEdgeBatches(
     arrowMesh.renderOrder = renderLayers.edges + 2;
   }
 
-  // Build instanced midpoint semantic glyphs (1 draw call)
   let glyphMesh: THREE.InstancedMesh | undefined;
   const glyphCount = glyphMeta.length;
   const glyphOpacities = new Float32Array(glyphCount).fill(0.9);
@@ -1021,7 +1090,7 @@ function buildNodeBatch(
     const pos = positions.get(node.id)!;
     centers[i * 3] = pos.x;
     centers[i * 3 + 1] = pos.y;
-    centers[i * 3 + 2] = pos.z;
+    centers[i * 3 + 2] = pos.z + 1.0;
     scales[i] = 22;
 
     scratchColor.set(iconColor(node));
@@ -1137,11 +1206,9 @@ function buildNodeBatch(
         float hovered = vState.y;
         float hasSignal = vState.z;
 
-        // Crisp rounded-square analytical card
         float cardDist = sdRoundedBox(p, vec2(0.72, 0.72), 0.24);
         float cardMask = 1.0 - smoothstep(-0.03, 0.03, cardDist);
 
-        // Focus ring for selected or hovered node (crisp, non-additive)
         float ringMask = 0.0;
         vec3 ringColor = vec3(0.95, 0.98, 1.0);
         if (selected > 0.5 || hovered > 0.5) {
@@ -1151,14 +1218,12 @@ function buildNodeBatch(
           ringColor = selected > 0.5 ? vec3(0.96, 0.98, 1.0) : vColor;
         }
 
-        // Interior dark slate fill + subtle accent top tint + crisp 2px accent border
         float topTint = smoothstep(-0.4, 0.8, p.y);
         vec3 fillCol = mix(vec3(0.045, 0.075, 0.14), mix(vec3(0.07, 0.11, 0.20), vColor, 0.22), topTint);
         float borderBand = smoothstep(-0.12, -0.07, cardDist) * (1.0 - smoothstep(0.0, 0.03, cardDist));
         vec3 borderCol = mix(vColor, vec3(0.98, 0.99, 1.0), selected * 0.45 + hovered * 0.2);
         vec3 col = mix(fillCol, borderCol, borderBand);
 
-        // Vector glyph sampled from shared 4x4 atlas
         if (vGlyphIndex >= 0.0 && cardMask > 0.05) {
           float idx = floor(vGlyphIndex + 0.5);
           float cellCol = mod(idx, 4.0);
@@ -1170,7 +1235,6 @@ function buildNodeBatch(
           col = mix(col, vec3(0.95, 0.97, 1.0), glyph.a * inside * 0.96);
         }
 
-        // Crisp top-right status dot (noncompliant, broad target, CA block, exclusion)
         float signalMask = 0.0;
         if (hasSignal > 0.5) {
           float sDist = length(p - vec2(0.56, 0.56));
@@ -1313,15 +1377,39 @@ function buildMediaBatch(maxNodes: number) {
   };
 }
 
-export function createEdgeCurve(source: THREE.Vector3, target: THREE.Vector3, id: string): THREE.QuadraticBezierCurve3 {
-  const distance = source.distanceTo(target);
-  const midpoint = new THREE.Vector3().addVectors(source, target).multiplyScalar(0.5);
-  const side = new THREE.Vector3(target.z - source.z, 0, source.x - target.x);
-  if (side.lengthSq() > 0) {
-    side.normalize().multiplyScalar((((stableHash(id) % 200) - 100) / 100) * Math.min(34, distance * 0.075));
+export function createEdgeCurve(
+  source: THREE.Vector3,
+  target: THREE.Vector3,
+  id: string,
+  mode: ResolvedGraphLayoutMode = 'hopRing',
+): THREE.Curve<THREE.Vector3> {
+  if (mode === 'causalFlow') {
+    const dx = target.x - source.x;
+    const dy = target.y - source.y;
+    const absDx = Math.abs(dx);
+    if (absDx < 20) {
+      const bow = Math.min(36, Math.max(16, Math.abs(dy) * 0.22));
+      const mid = new THREE.Vector3((source.x + target.x) / 2 + bow, (source.y + target.y) / 2, source.z);
+      return new THREE.QuadraticBezierCurve3(source.clone(), mid, target.clone());
+    }
+    const handle = Math.max(36, absDx * 0.45);
+    const dir = dx >= 0 ? 1 : -1;
+    const control1 = new THREE.Vector3(source.x + dir * handle, source.y, source.z);
+    const control2 = new THREE.Vector3(target.x - dir * handle, target.y, target.z);
+    return new THREE.CubicBezierCurve3(source.clone(), control1, control2, target.clone());
   }
-  midpoint.y += Math.min(76, Math.max(10, distance * 0.13));
-  midpoint.add(side);
+
+  // Planar XY quadratic Bezier matching Proto A's hopRing edge routing
+  const distance = Math.hypot(target.x - source.x, target.y - source.y);
+  const midpoint = new THREE.Vector3().addVectors(source, target).multiplyScalar(0.5);
+  const perp = new THREE.Vector3(-(target.y - source.y), target.x - source.x, 0);
+  if (perp.lengthSq() > 0.0001) {
+    const hashSign = ((stableHash(id) % 200) - 100) / 100;
+    const curveOffset = hashSign * Math.min(24, Math.max(4, distance * 0.07));
+    perp.normalize().multiplyScalar(curveOffset);
+    midpoint.add(perp);
+  }
+  midpoint.z = Math.max(source.z, target.z);
   return new THREE.QuadraticBezierCurve3(source.clone(), midpoint, target.clone());
 }
 
@@ -1390,7 +1478,6 @@ function getEdgeGlyphAtlas(): THREE.Texture {
       ctx.restore();
     };
 
-    // 0: excludeSlash (⊘)
     drawCell(0, () => {
       ctx.lineWidth = 5.5;
       ctx.beginPath();
@@ -1400,7 +1487,6 @@ function getEdgeGlyphAtlas(): THREE.Texture {
       ctx.stroke();
     });
 
-    // 1: blockCross (✕)
     drawCell(1, () => {
       ctx.lineWidth = 6.5;
       ctx.beginPath();
@@ -1411,7 +1497,6 @@ function getEdgeGlyphAtlas(): THREE.Texture {
       ctx.stroke();
     });
 
-    // 2: reportOnlyDiamond (◆ with !)
     drawCell(2, () => {
       ctx.lineWidth = 5;
       ctx.beginPath();
@@ -1430,7 +1515,6 @@ function getEdgeGlyphAtlas(): THREE.Texture {
       ctx.fill();
     });
 
-    // 3: grantCheck (✓)
     drawCell(3, () => {
       ctx.lineWidth = 6.5;
       ctx.beginPath();
@@ -1440,7 +1524,6 @@ function getEdgeGlyphAtlas(): THREE.Texture {
       ctx.stroke();
     });
 
-    // 4: filterInclude (+)
     drawCell(4, () => {
       ctx.lineWidth = 6;
       ctx.beginPath();
@@ -1451,7 +1534,6 @@ function getEdgeGlyphAtlas(): THREE.Texture {
       ctx.stroke();
     });
 
-    // 5: filterExclude (−)
     drawCell(5, () => {
       ctx.lineWidth = 6.5;
       ctx.beginPath();
@@ -1460,7 +1542,6 @@ function getEdgeGlyphAtlas(): THREE.Texture {
       ctx.stroke();
     });
 
-    // 6: scopeTick (◈)
     drawCell(6, () => {
       ctx.lineWidth = 5;
       ctx.beginPath();

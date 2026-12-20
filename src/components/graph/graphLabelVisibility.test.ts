@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
+import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { TenantEdge, TenantGraph, TenantNode } from '../../models/tenantGraph';
-import { cameraPoseForGraph } from './graphCamera';
+import { applyCameraPose, cameraPoseForGraph, createOrthographicCamera } from './graphCamera';
 import { boxesOverlap, computeVisibleLabels } from './graphLabelVisibility';
 import { layoutGraph } from './graphLayout';
 
@@ -58,29 +59,35 @@ describe('graph label visibility', () => {
     ).toBe(false);
   });
 
-  it('maintains >= 12 non-overlapping visible labels and 0 faded smudges at overview fit on 1440x900 and 1280x720', () => {
+  it('maintains >= 12 non-overlapping visible labels and 0 faded smudges at orthographic overview fit on 1440x900 and 1280x720', () => {
     const graph = makeDenseStressGraph(260, 520);
-    const { positions } = layoutGraph(graph, graph.nodes[0].id);
+    const layout = layoutGraph(graph, { centralNodeId: graph.nodes[0].id, layoutMode: 'hopRing' });
 
     for (const [width, height] of [
+      [1440, 900],
+      [1280, 720],
       [752, 838],
       [592, 658],
     ] as const) {
-      const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 2200);
-      camera.position.set(140, 130, 220);
-      const controls = { target: new THREE.Vector3(), update: () => undefined } as never;
-      const pose = cameraPoseForGraph(camera, controls, positions);
-      camera.position.copy(pose.position);
-      camera.lookAt(pose.target);
+      const camera = createOrthographicCamera(width, height);
+      const controls = { target: new THREE.Vector3(), update: vi.fn() } as unknown as OrbitControls;
+      applyCameraPose(camera, controls, cameraPoseForGraph(camera, controls, layout.positions));
       camera.updateMatrixWorld();
+
+      const occupiedHeaderBoxes = layout.zones.map((zone) => {
+        const projected = zone.labelPosition.clone().project(camera);
+        const x = ((projected.x + 1) / 2) * width;
+        const y = ((-projected.y + 1) / 2) * height;
+        return { height: 22, width: 110, x: x - 55, y: y - 11 };
+      });
 
       const result = computeVisibleLabels({
         camera,
-        cameraDistance: pose.position.distanceTo(pose.target),
         centralNodeId: graph.nodes[0].id,
         graph,
         hoverNodeId: graph.nodes[1].id,
-        positions,
+        occupiedBoxes: occupiedHeaderBoxes,
+        positions: layout.positions,
         selectedNodeId: graph.nodes[0].id,
         viewportHeight: height,
         viewportWidth: width,
@@ -88,13 +95,18 @@ describe('graph label visibility', () => {
 
       expect(result.telemetry.visibleLabelCount).toBeGreaterThanOrEqual(12);
       expect(result.telemetry.fadedLabelCount).toBe(0);
+      expect(result.telemetry.labelOverlapCount).toBe(0);
       expect(result.telemetry.labelBoxes.every((box) => !box.faded)).toBe(true);
       expect(result.labels.some((label) => label.nodeId === graph.nodes[0].id)).toBe(true);
 
-      // Zero overlapping accepted boxes
+      // Zero overlapping accepted boxes among node labels AND against zone headers
       for (let i = 0; i < result.telemetry.labelBoxes.length; i += 1) {
+        const box = result.telemetry.labelBoxes[i];
+        for (const headerBox of occupiedHeaderBoxes) {
+          expect(boxesOverlap(box, headerBox)).toBe(false);
+        }
         for (let j = i + 1; j < result.telemetry.labelBoxes.length; j += 1) {
-          expect(boxesOverlap(result.telemetry.labelBoxes[i], result.telemetry.labelBoxes[j])).toBe(false);
+          expect(boxesOverlap(box, result.telemetry.labelBoxes[j])).toBe(false);
         }
       }
     }
@@ -104,35 +116,37 @@ describe('graph label visibility', () => {
     const graph: TenantGraph = {
       nodes: [
         { id: 'user:offscreen', type: 'user', label: 'Offscreen Selected User' },
-        { id: 'user:behind', type: 'user', label: 'Behind Camera User' },
         { id: 'user:visible', type: 'user', label: 'Visible Center User' },
       ],
       edges: [],
     };
     const positions = new Map<string, THREE.Vector3>([
-      ['user:offscreen', new THREE.Vector3(5000, 0, 0)],
-      ['user:behind', new THREE.Vector3(0, 0, 300)],
+      ['user:offscreen', new THREE.Vector3(2500, 2500, 0)],
       ['user:visible', new THREE.Vector3(0, 0, 0)],
     ]);
 
-    const camera = new THREE.PerspectiveCamera(48, 1.5, 0.1, 1000);
-    camera.position.set(0, 0, 120);
-    camera.lookAt(0, 0, 0);
+    const camera = createOrthographicCamera(800, 600);
+    const controls = { target: new THREE.Vector3(), update: vi.fn() } as unknown as OrbitControls;
+    applyCameraPose(camera, controls, {
+      position: new THREE.Vector3(0, 0, 520),
+      target: new THREE.Vector3(0, 0, 0),
+      zoom: 1,
+    });
     camera.updateMatrixWorld();
 
     const result = computeVisibleLabels({
       camera,
-      cameraDistance: 120,
       graph,
       positions,
       selectedNodeId: 'user:offscreen',
       viewportHeight: 600,
-      viewportWidth: 900,
+      viewportWidth: 800,
     });
 
     expect(result.labels.map((label) => label.nodeId)).toEqual(['user:visible']);
     expect(result.telemetry.visibleLabelCount).toBe(1);
     expect(result.telemetry.fadedLabelCount).toBe(0);
+    expect(result.telemetry.labelOverlapCount).toBe(0);
   });
 
   it('uses 4-slot placement so selected and adjacent hovered nodes do not overlap', () => {
@@ -145,17 +159,14 @@ describe('graph label visibility', () => {
     };
     const positions = new Map<string, THREE.Vector3>([
       ['user:a', new THREE.Vector3(0, 0, 0)],
-      ['user:b', new THREE.Vector3(4, 0, 0)],
+      ['user:b', new THREE.Vector3(8, 0, 0)],
     ]);
 
-    const camera = new THREE.PerspectiveCamera(48, 1.5, 0.1, 1000);
-    camera.position.set(0, 40, 120);
-    camera.lookAt(0, 0, 0);
+    const camera = createOrthographicCamera(900, 600);
     camera.updateMatrixWorld();
 
     const result = computeVisibleLabels({
       camera,
-      cameraDistance: 126,
       graph,
       hoverNodeId: 'user:b',
       positions,

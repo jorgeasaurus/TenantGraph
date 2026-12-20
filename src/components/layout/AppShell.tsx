@@ -3,6 +3,7 @@ import { Filter, Network, Search, ShieldCheck } from 'lucide-react';
 import type { GraphClient } from '../../graph/client';
 import { SampleTenantGuide } from '../demo/SampleTenantGuide';
 import { GraphOverlays } from '../graph/GraphOverlays';
+import type { ResolvedGraphLayoutMode } from '../graph/graphLayout';
 import { RelationshipInspector } from '../graph/RelationshipInspector';
 import { TenantGraphCanvas, type TenantGraphCanvasHandle } from '../graph/TenantGraphCanvas';
 import { Sidebar } from './Sidebar';
@@ -20,7 +21,18 @@ type AppShellProps = {
 export function AppShell({ accountName, client, isSampleTenant = false, onSignOut }: AppShellProps) {
   const canvasRef = useRef<TenantGraphCanvasHandle>(null);
   const [sampleGuideDismissed, setSampleGuideDismissed] = useState(false);
+  const [tilt25D, setTilt25D] = useState(false);
+  const [resolvedLayoutMode, setResolvedLayoutMode] = useState<ResolvedGraphLayoutMode>('hopRing');
   const { actions, derived, state } = useTenantGraphWorkspace(client);
+  const activePathNodeIds = useMemo(() => {
+    if (!state.pathTargetId || !derived.readablePath || derived.readablePath.steps.length === 0) {
+      return undefined;
+    }
+    return [
+      derived.readablePath.steps[0].from.id,
+      ...derived.readablePath.steps.map((step) => step.to.id),
+    ];
+  }, [derived.readablePath, state.pathTargetId]);
   const shellRef = useWorkspaceMotion({
     inspectorOpen: state.inspectorOpen,
     loading: Boolean(state.loading || state.busyNodeId),
@@ -144,17 +156,31 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             )}
             <TenantGraphCanvas
               ref={canvasRef}
+              activePathNodeIds={activePathNodeIds}
               centralNodeId={state.centralNodeId}
               data-guide="graph-canvas"
+              expandedFromNodeId={state.lastExpandedNodeId}
               focusedZoneId={state.focusedZoneId}
               graph={derived.visibleGraph}
+              layoutMode={state.layoutMode}
               selectedEdgeId={state.selectedEdgeId}
               selectedNodeId={state.selectedNodeId}
+              tilt25D={tilt25D}
+              onResolvedLayoutModeChange={setResolvedLayoutMode}
               onSelectCluster={actions.selectCluster}
               onSelectEdge={actions.selectEdge}
               onSelectNode={actions.selectNode}
             />
-            <GraphOverlays leftStackTop={graphLimitOverlay} />
+            <GraphOverlays
+              canCenterSelected={Boolean(state.selectedNodeId && state.selectedNodeId !== state.centralNodeId)}
+              layoutMode={state.layoutMode}
+              leftStackTop={graphLimitOverlay}
+              resolvedLayoutMode={resolvedLayoutMode}
+              tilt25D={tilt25D}
+              onCenterSelected={() => state.selectedNodeId && actions.centerOnNode(state.selectedNodeId)}
+              onLayoutModeChange={actions.setLayoutMode}
+              onToggleTilt25D={() => setTilt25D((current) => !current)}
+            />
             {state.loading && <div className="loading-state">{state.loading}</div>}
           </div>
           {state.inspectorOpen && (
