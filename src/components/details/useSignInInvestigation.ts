@@ -394,6 +394,7 @@ export function useSignInInvestigation(
 
   return {
     actions,
+    autoLoadPending: Boolean(autoLoad && supported && !state.hasLoaded && !state.error),
     selectedEvent,
     state,
     subject,

@@ -76,7 +76,7 @@ function SignInInvestigationView({
   node?: TenantNode;
   onProjectEvent: (event: SignInEvent, policyFilter: ConditionalAccessPolicyGraphFilter) => void;
 }) {
-  const { actions, selectedEvent, state, subject, summary, supported } = investigation;
+  const { actions, autoLoadPending, selectedEvent, state, subject, summary, supported } = investigation;
 
   if (!supported) {
     return (
@@ -195,13 +195,13 @@ function SignInInvestigationView({
         </>
       )}
 
-      {state.loading && state.events.length === 0 && (
+      {(state.loading || autoLoadPending) && state.events.length === 0 && (
         <p className="muted">
           Loading recent sign-ins to see whether Conditional Access applied to this object…
         </p>
       )}
 
-      {!state.loading && !state.error && state.events.length === 0 && (
+      {!state.loading && !autoLoadPending && !state.error && state.events.length === 0 && (
         <p className="muted">
           {state.hasLoaded
             ? 'No sign-ins matched this object and filter set.'

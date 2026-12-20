@@ -1391,11 +1391,14 @@ export function buildCausalHighlight(
 
     for (const node of store.nodes.values()) {
       const def = laneDefs.find((candidate) => candidate.types.has(node.nodeType)) ?? laneDefs[3];
-      buckets.get(def.id)!.nodes.push(node);
+      buckets.get(def.id)?.nodes.push(node);
     }
 
     const activeBuckets = laneDefs
-      .map((def) => ({ id: def.id, ...buckets.get(def.id)! }))
+      .map((def) => {
+        const bucket = buckets.get(def.id);
+        return { id: def.id, label: bucket?.label ?? def.label, nodes: bucket?.nodes ?? [] };
+      })
       .filter((bucket) => bucket.nodes.length > 0);
 
     if (activeBuckets.length === 0) {
