@@ -86,6 +86,10 @@ export function buildTenantGraphScene({
   });
 
   const { anchorNodeId, laneGuides, mode, positions, primaryFocusNodeIds, ringGuides, stability, zones } = layout;
+  const causalFocusNodeIds =
+    mode === 'causalFlow' && primaryFocusNodeIds.length > 0 && primaryFocusNodeIds.length < graph.nodes.length
+      ? primaryFocusNodeIds
+      : [];
   const degrees = computeNodeDegrees(graph);
   const focusedZone = focusedZoneId ? zones.find((zone) => zone.id === focusedZoneId) : undefined;
   const newlyAddedNodeIds = previousPositions
@@ -101,7 +105,7 @@ export function buildTenantGraphScene({
       focusedZoneId,
       hoveredEdgeId,
       hoveredNodeId,
-      primaryFocusNodeIds,
+      primaryFocusNodeIds: causalFocusNodeIds,
       selectedEdgeId,
       selectedNodeId,
     },
@@ -123,7 +127,7 @@ export function buildTenantGraphScene({
     layoutMode: mode,
     newlyAddedNodeIds,
     positions,
-    primaryFocusNodeIds,
+    primaryFocusNodeIds: causalFocusNodeIds,
     ringGuides,
     stability,
     zones,

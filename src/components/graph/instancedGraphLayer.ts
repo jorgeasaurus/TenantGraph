@@ -269,7 +269,7 @@ export function createInstancedGraphLayer(
     const focusedZoneNodeIds = new Set(focusedZone?.nodeIds ?? []);
     const hasZoneFocus = Boolean(focusedZone && focusedZoneNodeIds.size > 0);
     const primaryFocusSet = new Set(focus.primaryFocusNodeIds ?? []);
-    const hasPrimaryFocus = primaryFocusSet.size > 0;
+    const hasPrimaryFocus = primaryFocusSet.size > 0 && primaryFocusSet.size < positionedNodes.length;
 
     // Update zone opacity in-place
     if (zoneBundle.fillOpacityAttr && zoneBundle.borderOpacityAttr) {
@@ -291,7 +291,7 @@ export function createInstancedGraphLayer(
         const isSelected = node.id === focus.selectedNodeId;
         const isHovered = node.id === focus.hoveredNodeId;
         const isCentral = node.id === focus.centralNodeId;
-        const isPrimaryFocus = primaryFocusSet.has(node.id);
+        const isPrimaryFocus = hasPrimaryFocus && primaryFocusSet.has(node.id);
         const distance = relationshipDistances.get(node.id);
         const relevance = nodeRelevanceOpacity(distance, hasRelationshipFocus);
         const dimmedByZone = hasZoneFocus && !focusedZoneNodeIds.has(node.id);

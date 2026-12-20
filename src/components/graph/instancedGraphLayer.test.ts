@@ -106,4 +106,70 @@ describe('instanced graph layer', () => {
 
     built.dispose();
   });
+
+  it('dims distant background edges and hides background midpoint glyphs in hopRing mode when a node is selected', () => {
+    const nodes: TenantNode[] = [
+      { id: 'user:focus', type: 'user', label: 'Focused User' },
+      { id: 'group:near', type: 'group', label: 'Near Group' },
+      { id: 'app:bg-a', type: 'app', label: 'Background App A' },
+      { id: 'scopeTag:bg-b', type: 'scopeTag', label: 'Background Scope Tag' },
+      { id: 'appAssignment:bg-c', type: 'appAssignment', label: 'Background Assignment' },
+      { id: 'group:bg-d', type: 'group', label: 'Background Excluded Group' },
+    ];
+    const edges: TenantEdge[] = [
+      { id: 'edge:near', source: 'user:focus', target: 'group:near', type: 'memberOf' },
+      { id: 'edge:bg-scope', source: 'app:bg-a', target: 'scopeTag:bg-b', type: 'scopeTag' },
+      {
+        id: 'edge:bg-exclude',
+        source: 'appAssignment:bg-c',
+        target: 'group:bg-d',
+        type: 'target',
+        label: 'Excludes',
+        metadata: { targetMode: 'exclude' },
+      },
+    ];
+
+    const built = buildTenantGraphScene({
+      centralNodeId: 'user:focus',
+      getImage: () => undefined,
+      graph: { nodes, edges },
+      layoutMode: 'hopRing',
+      selectedNodeId: 'user:focus',
+    });
+
+    expect(built.layoutMode).toBe('hopRing');
+    expect(built.primaryFocusNodeIds).toEqual([]);
+
+    // Distant background nodes must dim <= 0.2 while selected node is 1.0
+    const nodeCards = built.group.children.find(
+      (child) => child instanceof THREE.InstancedMesh && child.geometry.getAttribute('aState'),
+    ) as THREE.InstancedMesh;
+    const nodeOpacityAttr = nodeCards.geometry.getAttribute('aOpacity') as THREE.InstancedBufferAttribute;
+    const focusIdx = built.instancedLayer.nodeOrder.findIndex((n) => n.id === 'user:focus');
+    const bgIdx = built.instancedLayer.nodeOrder.findIndex((n) => n.id === 'app:bg-a');
+    expect(nodeOpacityAttr.getX(focusIdx)).toBe(1);
+    expect(nodeOpacityAttr.getX(bgIdx)).toBeLessThanOrEqual(0.2);
+
+    // Edge ribbon buffer must include dimmed background vertices (<= 0.1) alongside bright active edge (>= 0.8)
+    const ribbonMesh = built.group.children.find(
+      (child) => child instanceof THREE.Mesh && !(child instanceof THREE.InstancedMesh) && child.geometry.getAttribute('aStyle'),
+    ) as THREE.Mesh;
+    expect(ribbonMesh).toBeDefined();
+    const ribbonOpacityAttr = ribbonMesh.geometry.getAttribute('aOpacity') as THREE.BufferAttribute;
+    const ribbonOpacities = Array.from(ribbonOpacityAttr.array as Float32Array);
+    expect(Math.max(...ribbonOpacities)).toBeGreaterThanOrEqual(0.8);
+    expect(Math.min(...ribbonOpacities)).toBeLessThanOrEqual(0.1);
+
+    // Midpoint glyphs on dimmed background edges (scopeTag + exclude) must be hidden (opacity === 0)
+    const glyphMesh = built.group.children.find(
+      (child) => child instanceof THREE.InstancedMesh && child.geometry.getAttribute('aGlyphIndex') && !child.geometry.getAttribute('aState'),
+    ) as THREE.InstancedMesh;
+    expect(glyphMesh).toBeDefined();
+    const glyphOpacityAttr = glyphMesh.geometry.getAttribute('aOpacity') as THREE.InstancedBufferAttribute;
+    for (let i = 0; i < glyphOpacityAttr.count; i += 1) {
+      expect(glyphOpacityAttr.getX(i)).toBe(0);
+    }
+
+    built.dispose();
+  });
 });
