@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { signInErrorMessage } from '../../auth/signInErrors';
 import { accessRequirementItems, tenantGraphGitHubUrl } from './accessResources';
+import { AmbientGridBackground } from './AmbientGridBackground';
 
 describe('signInErrorMessage', () => {
   it('shows a retry-safe message when the popup is canceled', () => {
@@ -27,5 +30,24 @@ describe('landing access resources', () => {
         expect.stringContaining('Policy.Read.ConditionalAccess'),
       ]),
     );
+  });
+});
+
+describe('CSS ambient sign-in backdrop', () => {
+  it('renders Vantage-style SVG tenant constellation with aggregate pills, CA rings, and signal flows without WebGL canvas', () => {
+    const html = renderToStaticMarkup(createElement(AmbientGridBackground));
+
+    expect(html).toContain('css-ambient-topology');
+    expect(html).toContain('ambient-grid-layer');
+    expect(html).toContain('ambient-topology-svg');
+    expect(html).toContain('ambient-node-hollow');
+    expect(html).toContain('+24 Devices');
+    expect(html).toContain('+18 Policies');
+    expect(html).toContain('ambient-flow');
+    expect(html).toContain('ambient-cursor-spotlight');
+    expect(html).toContain('ambient-tether-line');
+    expect(html).toContain('ambient-click-ripple');
+    expect(html).toContain('Entra ID');
+    expect(html).not.toContain('<canvas');
   });
 });

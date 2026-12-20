@@ -2,6 +2,9 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 export default defineConfig({
+  define: {
+    'import.meta.env.VITE_VERCEL_ENV': JSON.stringify(process.env.VERCEL_ENV ?? ''),
+  },
   build: {
     rolldownOptions: {
       output: {
@@ -16,12 +19,6 @@ export default defineConfig({
               name: 'auth-vendor',
               priority: 35,
               test: /node_modules[\\/]@azure[\\/]msal-/,
-            },
-            {
-              name: 'graph-vendor',
-              maxSize: 480_000,
-              priority: 30,
-              test: /node_modules[\\/](?:three|vanta)[\\/]/,
             },
             {
               name: 'ui-vendor',

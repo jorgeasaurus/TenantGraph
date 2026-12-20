@@ -52,6 +52,7 @@ export type TenantEdge = {
   target: string;
   type: TenantRelationshipType;
   label?: string;
+  metadata?: Record<string, string | number | boolean | null | undefined>;
 };
 
 export type TenantGraph = {

@@ -1,0 +1,47 @@
+import { createFixtureTenantClient, type TenantFixture } from './sampleTenantClient';
+import {
+  stressAssignmentFilters,
+  stressAssignmentsByOwnerId,
+  stressCompliancePolicies,
+  stressCurrentUserId,
+  stressDetectedAppsByDeviceId,
+  stressDeviceConfigurations,
+  stressDirectoryRoles,
+  stressEnrollmentProfiles,
+  stressGroups,
+  stressManagedDevices,
+  stressMembersByDirectoryRoleId,
+  stressMembersByGroupId,
+  stressMembershipsByUserId,
+  stressMobileApps,
+  stressScopeTags,
+  stressSettingsCatalogPolicies,
+  stressSignIns,
+  stressUserPhotoDataUrl,
+  stressUsers,
+} from './stressTenantData';
+
+const stressTenantFixture: TenantFixture = {
+  name: 'Stress tenant',
+  currentUserId: stressCurrentUserId,
+  users: stressUsers,
+  groups: stressGroups,
+  directoryRoles: stressDirectoryRoles,
+  managedDevices: stressManagedDevices,
+  mobileApps: stressMobileApps,
+  compliancePolicies: stressCompliancePolicies,
+  deviceConfigurations: stressDeviceConfigurations,
+  settingsCatalogPolicies: stressSettingsCatalogPolicies,
+  enrollmentProfiles: stressEnrollmentProfiles,
+  assignmentFilters: stressAssignmentFilters,
+  scopeTags: stressScopeTags,
+  detectedAppsByDeviceId: stressDetectedAppsByDeviceId,
+  membersByGroupId: stressMembersByGroupId,
+  membershipsByUserId: stressMembershipsByUserId,
+  membersByDirectoryRoleId: stressMembersByDirectoryRoleId,
+  assignmentsByOwnerId: stressAssignmentsByOwnerId,
+  signIns: stressSignIns,
+  userPhotoDataUrl: stressUserPhotoDataUrl,
+};
+
+export const stressTenantClient = createFixtureTenantClient(stressTenantFixture);

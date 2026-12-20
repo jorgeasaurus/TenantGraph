@@ -16,6 +16,7 @@ export async function loadSignInLogs(
   client: GraphClient,
   query: SignInLogQuery,
   nextLink?: string,
+  signal?: AbortSignal,
 ): Promise<SignInQueryResult> {
   const path = nextLink ?? signInLogPath(query);
   const scopes = query.includePolicyDetails
@@ -23,6 +24,7 @@ export async function loadSignInLogs(
     : signInLogScopes;
   const page = await client.getPage<GraphSignIn>(path, scopes, 'v1.0', {
     headers: caPreferHeader,
+    signal,
   });
   const events: SignInQueryResult['events'] = [];
   for (const item of page.value ?? []) {

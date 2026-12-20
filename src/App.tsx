@@ -1,31 +1,46 @@
 import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useGraphToken } from './auth/useGraphToken';
 import { MissingConfigScreen, SignInScreen } from './components/auth/SignInScreen';
 import { AppShell } from './components/layout/AppShell';
 import { adminConsentUrl, hasMsalConfig, missingEnvVars } from './auth/msal';
 import { signOutWithMicrosoft } from './auth/signOut';
-import { createGraphClient } from './graph/client';
+import { createGraphClient, type GraphClient } from './graph/client';
 import { sampleTenantClient } from './demo/sampleTenantClient';
+import { buildDemoTenantUrl, requestedDemoTenantMode, type DemoTenantMode } from './demo/demoMode';
 
-export default function App() {
-  const [sampleMode, setSampleMode] = useState(() => sampleTenantRequested());
+type AppProps = {
+  hasMsalProvider?: boolean;
+};
+
+export default function App({ hasMsalProvider = true }: AppProps) {
+  const [demoMode, setDemoMode] = useState<DemoTenantMode>(() => requestedDemoTenantMode());
   const openSampleTenant = () => {
-    setSampleTenantUrlState(true);
-    setSampleMode(true);
+    setDemoTenantUrlState('sample');
+    setDemoMode('sample');
   };
-  const closeSampleTenant = () => {
-    setSampleTenantUrlState(false);
-    setSampleMode(false);
+  const closeDemoTenant = () => {
+    const nextUrl = buildDemoTenantUrl(window.location.href, 'none');
+    if (!hasMsalProvider && hasMsalConfig) {
+      window.location.assign(nextUrl);
+      return;
+    }
+    window.history.replaceState(null, '', nextUrl);
+    setDemoMode('none');
   };
 
-  if (sampleMode) {
+  if (import.meta.env.DEV && demoMode === 'stress') {
+    return <DevStressAppShell onSignOut={closeDemoTenant} />;
+  }
+
+  if (demoMode === 'sample') {
     return (
       <AppShell
         accountName="Sample tenant / Lumon"
         client={sampleTenantClient}
         isSampleTenant
-        onSignOut={closeSampleTenant}
+        walkthroughStorageKey="sample"
+        onSignOut={closeDemoTenant}
       />
     );
   }
@@ -52,18 +67,48 @@ export default function App() {
   );
 }
 
-function sampleTenantRequested(): boolean {
-  return new URLSearchParams(window.location.search).get('sampleTenant') === '1';
+function DevStressAppShell({ onSignOut }: { onSignOut: () => void }) {
+  const [stressClient, setStressClient] = useState<GraphClient | null>(null);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV) {
+      return undefined;
+    }
+    let active = true;
+    void import('./demo/stressTenantClient')
+      .then(({ stressTenantClient }) => {
+        if (active) {
+          setStressClient(stressTenantClient);
+        }
+      })
+      .catch(() => {
+        // Dev-only stress fixture failed to load; keep loading fallback safely.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!stressClient) {
+    return (
+      <div className="loading-state" role="status">
+        Loading stress tenant fixture…
+      </div>
+    );
+  }
+
+  return (
+    <AppShell
+      accountName="Stress tenant / Contoso Global"
+      client={stressClient}
+      disableAutoWalkthrough
+      onSignOut={onSignOut}
+    />
+  );
 }
 
-function setSampleTenantUrlState(enabled: boolean): void {
-  const url = new URL(window.location.href);
-  if (enabled) {
-    url.searchParams.set('sampleTenant', '1');
-  } else {
-    url.searchParams.delete('sampleTenant');
-  }
-  window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+function setDemoTenantUrlState(mode: DemoTenantMode): void {
+  window.history.replaceState(null, '', buildDemoTenantUrl(window.location.href, mode));
 }
 
 function LiveAppShell() {
@@ -75,6 +120,7 @@ function LiveAppShell() {
     <AppShell
       accountName={account?.name ?? account?.username ?? 'Signed in'}
       client={client}
+      walkthroughStorageKey={account?.homeAccountId ?? account?.username ?? 'live'}
       onSignOut={() => signOutWithMicrosoft(instance)}
     />
   );

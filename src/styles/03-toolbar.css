@@ -20,10 +20,6 @@
   z-index: 5;
 }
 
-.mobile-workspace-nav {
-  display: none;
-}
-
 .toolbar-brand {
   min-width: 0;
   display: flex;
@@ -47,61 +43,6 @@
 .toolbar-brand span {
   color: var(--muted);
   font-size: var(--type-body);
-}
-
-.graph-control-group {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.toolbar-search {
-  min-width: 0;
-  flex: 1 1 280px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--control-radius);
-  background: var(--bg);
-  padding: 0 12px;
-  box-shadow: var(--shadow-border), var(--shadow-raised);
-  transition-property: background-color, border-color, box-shadow;
-  transition-duration: 150ms;
-  transition-timing-function: var(--ease-out);
-}
-
-.toolbar-search:focus-within {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 2px #000000,
-    0 0 0 4px var(--accent);
-}
-
-.toolbar-search input {
-  width: 100%;
-  border: 0;
-  box-shadow: none;
-  background: transparent;
-}
-
-.toolbar-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-size: var(--type-body);
-  white-space: nowrap;
-}
-
-.toolbar-control select {
-  width: 128px;
-  padding: 0 8px;
-}
-
-.toolbar-control.compact select {
-  width: 90px;
 }
 
 .account-menu {

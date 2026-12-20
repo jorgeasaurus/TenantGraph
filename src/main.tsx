@@ -4,21 +4,29 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { AppRoot } from './AppRoot';
-import { configuredRedirectOrigin, createMsalConfig, hasMsalConfig } from './auth/msal';
+import { initializeMsalAccount } from './auth/bootstrapMsal';
+import {
+  configuredRedirectOrigin,
+  createMsalConfig,
+  hasMsalConfig,
+  shouldRedirectToConfiguredOrigin,
+} from './auth/msal';
+import { AppFallbackScreen } from './components/AppFallbackScreen';
+import { shouldBypassMsalBootstrap } from './demo/demoMode';
 import './styles.css';
 
 const root = createRoot(document.getElementById('root') as HTMLElement);
 
-if (!hasMsalConfig) {
+if (shouldBypassMsalBootstrap(hasMsalConfig, window.location.search)) {
   root.render(
     <StrictMode>
       <AppRoot>
-        <App />
+        <App hasMsalProvider={false} />
       </AppRoot>
     </StrictMode>,
   );
 } else {
-  if (configuredRedirectOrigin && window.location.origin !== configuredRedirectOrigin) {
+  if (shouldRedirectToConfiguredOrigin(window.location.origin, configuredRedirectOrigin)) {
     window.location.replace(
       `${configuredRedirectOrigin}${window.location.pathname}${window.location.search}${window.location.hash}`,
     );
@@ -32,21 +40,29 @@ if (!hasMsalConfig) {
       }
     });
 
-    await msalInstance.initialize();
+    const bootstrap = await initializeMsalAccount(msalInstance);
 
-    const existingAccount = msalInstance.getAllAccounts()[0];
-    if (existingAccount && !msalInstance.getActiveAccount()) {
-      msalInstance.setActiveAccount(existingAccount);
+    if (!bootstrap.ok) {
+      root.render(
+        <StrictMode>
+          <AppRoot>
+            <AppFallbackScreen
+              title="Sign-in could not start"
+              message={bootstrap.message}
+            />
+          </AppRoot>
+        </StrictMode>,
+      );
+    } else {
+      root.render(
+        <StrictMode>
+          <AppRoot>
+            <MsalProvider instance={msalInstance}>
+              <App />
+            </MsalProvider>
+          </AppRoot>
+        </StrictMode>,
+      );
     }
-
-    root.render(
-      <StrictMode>
-        <AppRoot>
-          <MsalProvider instance={msalInstance}>
-            <App />
-          </MsalProvider>
-        </AppRoot>
-      </StrictMode>,
-    );
   }
 }

@@ -18,18 +18,17 @@
     "@azure/msal-react": "^3.0.25",
     "@vercel/analytics": "^2.0.1",
     "animejs": "^4.5.0",
+    "d3-force": "^3.0.1",
     "lucide-react": "^0.562.0",
     "react": "^19.2.3",
-    "react-dom": "^19.2.3",
-    "three": "^0.185.0",
-    "vanta": "^0.5.24"
+    "react-dom": "^19.2.3"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.2",
+    "@types/d3-force": "^3.0.10",
     "@types/node": "^25.0.1",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
-    "@types/three": "^0.185.0",
     "@vitejs/plugin-react": "^6.0.2",
     "eslint": "^9.39.2",
     "eslint-plugin-react-hooks": "^7.0.1",

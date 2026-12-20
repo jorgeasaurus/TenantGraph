@@ -1,12 +1,12 @@
 import type { TenantEdge, TenantGraph, TenantNode } from '../../models/tenantGraph';
 import { relatedEdges } from '../../utils/graphUtils';
 import { describeReadableRelationship, readableObjectType } from '../../utils/readableGraph';
-import type { GraphZone } from './graphLayout';
+import { aggregateLabel, type SvgAggNode } from './svgGraphModel';
 
 export type GraphHoverTarget = {
+  aggregate?: SvgAggNode;
   edge?: TenantEdge;
   node?: TenantNode;
-  zone?: GraphZone;
 };
 
 export type HoverCopy = {
@@ -16,6 +16,15 @@ export type HoverCopy = {
 };
 
 export function describeHover(hover: GraphHoverTarget, graph: TenantGraph): HoverCopy {
+  if (hover.aggregate) {
+    const label = aggregateLabel(hover.aggregate);
+    return {
+      title: label,
+      subtitle: `${hover.aggregate.remaining.length} deferred via "${hover.aggregate.relationLabel}"`,
+      detail: 'Click to reveal the next batch outward on the canvas.',
+    };
+  }
+
   if (hover.node) {
     return describeNodeHover(hover.node, graph);
   }
@@ -28,14 +37,6 @@ export function describeHover(hover: GraphHoverTarget, graph: TenantGraph): Hove
       title: relationship.label,
       subtitle: relationship.sentence,
       detail: [source?.label, target?.label].filter(Boolean).join(' -> '),
-    };
-  }
-
-  if (hover.zone) {
-    return {
-      title: hover.zone.label,
-      subtitle: `${hover.zone.nodeCount} visible ${hover.zone.nodeCount === 1 ? 'object' : 'objects'}`,
-      detail: 'Click to zoom into this cluster and isolate its object types.',
     };
   }
 
@@ -64,7 +65,7 @@ function describeNodeHover(node: TenantNode, graph: TenantGraph): HoverCopy {
 
   return {
     title: node.label,
-    subtitle: `${readableObjectType(node)} / ${edges.length} visible ${edges.length === 1 ? 'relationship' : 'relationships'}`,
-    detail: detail || node.subtitle || 'Expand this object to load more context.',
+    subtitle: `${readableObjectType(node)} · ${edges.length} loaded ${edges.length === 1 ? 'relationship' : 'relationships'}`,
+    detail: detail || node.subtitle || 'Double-click to expand more relationships.',
   };
 }

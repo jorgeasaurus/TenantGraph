@@ -68,6 +68,7 @@ function managedDeviceToNode(device: GraphObject): TenantNode {
       .join(' / '),
     raw: device,
     metadata: compactMetadata({
+      azureADDeviceId: text(device, 'azureADDeviceId'),
       user: text(device, 'userPrincipalName'),
       os: text(device, 'operatingSystem'),
       compliance: text(device, 'complianceState'),
@@ -224,6 +225,7 @@ export function policiesToGraph(policies: GraphObject[], type: TenantNodeType): 
         id: nodeId('scopeTag', scopeTagId),
         type: 'scopeTag',
         label: `Scope tag ${scopeTagId}`,
+        metadata: { placeholder: true },
       };
       nodes.push(scopeNode);
       edges.push(edge(policyNode.id, scopeNode.id, 'scopeTag', 'Scope tag'));
@@ -287,13 +289,21 @@ export function connectRelated(
   };
 }
 
-export function edge(source: string, target: string, type: TenantRelationshipType, label?: string): TenantEdge {
+export function edge(
+  source: string,
+  target: string,
+  type: TenantRelationshipType,
+  label?: string,
+  metadata?: Record<string, string | number | boolean | null | undefined>,
+): TenantEdge {
+  const compacted = metadata ? compactMetadata(metadata) : undefined;
   return {
     id: `${source}->${target}:${type}`,
     source,
     target,
     type,
     label,
+    ...(compacted && Object.keys(compacted).length > 0 ? { metadata: compacted } : {}),
   };
 }
 
@@ -303,45 +313,74 @@ function nodeId(type: TenantNodeType, id: string): string {
 
 function assignmentToGraph(owner: TenantNode, assignment: GraphObject): TenantGraph {
   const id = text(assignment, 'id') ?? crypto.randomUUID();
+  const target = object(assignment, 'target');
+  const targetOdataType = (text(target, '@odata.type') ?? '').toLowerCase();
+  const isExclusion = targetOdataType.includes('exclusion');
+  const targetMode = isExclusion ? 'exclude' : 'include';
+  const intent = text(assignment, 'intent');
   const assignmentNode: TenantNode = {
     id: nodeId('appAssignment', `${owner.id}:${id}`),
     type: 'appAssignment',
-    label: text(assignment, 'intent') ?? 'Assignment',
+    label: isExclusion ? `${intent ?? 'Assignment'} (Exclude)` : intent ?? 'Assignment',
     subtitle: owner.label,
     raw: assignment,
     metadata: compactMetadata({
-      intent: text(assignment, 'intent'),
+      intent,
       source: text(assignment, 'source'),
+      targetMode,
     }),
   };
-  const target = object(assignment, 'target');
   const nodes: TenantNode[] = [assignmentNode];
-  const edges: TenantEdge[] = [edge(owner.id, assignmentNode.id, 'assignment', 'Assignment')];
+  const edges: TenantEdge[] = [edge(owner.id, assignmentNode.id, 'assignment', 'Assignment', { intent, targetMode })];
 
   const targetNode = targetToNode(target);
   if (targetNode) {
     nodes.push(targetNode);
-    edges.push(edge(assignmentNode.id, targetNode.id, 'target', 'Target'));
+    edges.push(
+      edge(
+        assignmentNode.id,
+        targetNode.id,
+        'target',
+        isExclusion ? 'Excludes' : 'Target',
+        { intent, targetMode },
+      ),
+    );
   }
 
   const filterId = text(target, 'deviceAndAppManagementAssignmentFilterId');
   if (filterId) {
+    const rawFilterType = text(target, 'deviceAndAppManagementAssignmentFilterType')?.toLowerCase();
+    const filterMode =
+      rawFilterType === 'exclude' ? 'exclude' : rawFilterType === 'include' ? 'include' : undefined;
     const filterNode: TenantNode = {
       id: nodeId('assignmentFilter', filterId),
       type: 'assignmentFilter',
       label: `Assignment filter ${filterId}`,
-      metadata: {
-        mode: text(target, 'deviceAndAppManagementAssignmentFilterType'),
-      },
+      metadata: { placeholder: true },
     };
     nodes.push(filterNode);
-    edges.push(edge(assignmentNode.id, filterNode.id, 'filteredBy', 'Filtered by'));
+    edges.push(
+      edge(
+        assignmentNode.id,
+        filterNode.id,
+        'filteredBy',
+        filterMode === 'exclude'
+          ? 'Excluded by filter'
+          : filterMode === 'include'
+            ? 'Included by filter'
+            : 'Filtered by',
+        { filterMode },
+      ),
+    );
   }
 
   return { nodes, edges };
 }
 
 function targetToNode(target: GraphObject): TenantNode | undefined {
+  const type = text(target, '@odata.type') ?? '';
+  const normalizedType = type.toLowerCase();
+
   const groupId = text(target, 'groupId');
   if (groupId) {
     return {
@@ -349,11 +388,11 @@ function targetToNode(target: GraphObject): TenantNode | undefined {
       type: 'group',
       label: `Group ${groupId.slice(0, 8)}`,
       subtitle: 'Assignment target',
+      metadata: { placeholder: true },
     };
   }
 
-  const type = text(target, '@odata.type') ?? '';
-  if (type.includes('allDevices')) {
+  if (normalizedType.includes('alldevices')) {
     return {
       id: nodeId('group', 'all-devices'),
       type: 'group',
@@ -362,7 +401,7 @@ function targetToNode(target: GraphObject): TenantNode | undefined {
       metadata: { target: 'allDevices', virtual: true },
     };
   }
-  if (type.includes('allLicensedUsers')) {
+  if (normalizedType.includes('alllicensedusers')) {
     return {
       id: nodeId('group', 'all-users'),
       type: 'group',

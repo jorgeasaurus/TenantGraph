@@ -1,6 +1,6 @@
 # Tenant Graph
 
-Visualize Intune and Entra relationships as an interactive Three.js graph.
+Visualize Intune and Entra relationships as an interactive SVG + d3-force graph.
 
 ![React](https://img.shields.io/badge/React-19-61dafb)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6)
@@ -70,7 +70,7 @@ Tenant Graph keeps Microsoft Graph plumbing out of the UI:
 src/auth/              MSAL setup and token helpers
 src/graph/             Microsoft Graph client, adapters, expansion, media hydration
 src/models/            Tenant graph types
-src/components/graph/  Three.js canvas, graph objects, overlays
+src/components/graph/  Interactive SVG + d3-force canvas, progressive model, overlays
 src/components/layout/ Workspace shell, toolbar, sidebar
 src/components/details/Readable details, evidence, path panels
 src/utils/             Graph transforms and readable summaries

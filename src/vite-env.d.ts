@@ -1,36 +1,17 @@
 /// <reference types="vite/client" />
 
-declare module 'vanta/dist/vanta.net.min' {
-  import type * as THREE from 'three';
+interface TenantGraphDebugTelemetry {
+  readonly aggregateCount: number;
+  readonly canvasMode: 'svg-d3-force';
+  readonly edgeCount: number;
+  readonly layoutMode: 'auto' | 'hopRing' | 'causalFlow';
+  readonly nodeCount: number;
+  readonly pinnedCount: number;
+  readonly totalLoadedNodes: number;
+  readonly visibleLabelCount: number;
+  readonly zoom: number;
+}
 
-  type VantaEffect = {
-    destroy: () => void;
-  };
-
-  type VantaThree = typeof THREE & {
-    VertexColors?: boolean;
-  };
-
-  type VantaNetOptions = {
-    THREE?: VantaThree;
-    backgroundColor: number;
-    color: number;
-    el: HTMLElement | string;
-    gyroControls: boolean;
-    minHeight: number;
-    minWidth: number;
-    mouseControls: boolean;
-    scale: number;
-    scaleMobile: number;
-    spacing: number;
-    touchControls: boolean;
-  };
-
-  type VantaNetFactory = (options: VantaNetOptions) => VantaEffect;
-  type VantaNetModule = VantaNetFactory | {
-    default: VantaNetFactory;
-  };
-
-  const createVantaNet: VantaNetModule;
-  export default createVantaNet;
+interface Window {
+  __TENANT_GRAPH_DEBUG__?: TenantGraphDebugTelemetry;
 }

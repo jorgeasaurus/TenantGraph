@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { loginRequest } from '../../auth/msal';
 import { signInErrorMessage } from '../../auth/signInErrors';
 import { accessRequirementItems, tenantGraphGitHubUrl } from './accessResources';
-import { VantaNetBackground } from './VantaNetBackground';
+import { AmbientGridBackground } from './AmbientGridBackground';
 import { animateAccessRequirements, useSignInMotion } from './useSignInMotion';
 
 type AuthScreenProps = {
@@ -26,7 +26,7 @@ export function MissingConfigScreen({
 
   return (
     <main className="signin-screen" ref={screenRef}>
-      <VantaNetBackground />
+      <AmbientGridBackground />
       <section className="signin-panel">
         <div className="brand-mark">
           <Network size={28} />
@@ -69,7 +69,7 @@ export function SignInScreen({ adminConsentUrl, onOpenSampleTenant }: AuthScreen
 
   return (
     <main className="signin-screen" ref={screenRef}>
-      <VantaNetBackground />
+      <AmbientGridBackground />
       <section className="signin-panel">
         <div className="brand-mark">
           <Network size={30} />

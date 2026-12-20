@@ -89,6 +89,27 @@ const readableNodeConfigs: Partial<Record<TenantNodeType, ReadableNodeTypeConfig
     nextStep: 'Open the connected assignment or target to trace the impact path.',
     summary: ({ objectType }) => `This is a ${objectType}. It decides whether affected devices meet the organization rules.`,
   },
+  conditionalAccessPolicy: {
+    objectType: 'Conditional Access policy',
+    glossary: ['Cloud app'],
+    pathTargets: ['signInEvent', 'user', 'cloudApp', 'device'],
+    nextStep: 'Inspect the sign-in event to verify whether this policy blocked, granted, or evaluated access.',
+    summary: ({ objectType }) => `This is a ${objectType}. It enforces sign-in grant or session controls on cloud app access.`,
+  },
+  networkLocation: {
+    objectType: 'network location',
+    glossary: ['Cloud app'],
+    pathTargets: ['signInEvent', 'user', 'cloudApp'],
+    nextStep: 'Inspect the connected sign-in event to check IP and Conditional Access location evaluation.',
+    summary: ({ objectType }) => `This is a ${objectType}. It records where a sign-in request originated.`,
+  },
+  signInEvent: {
+    objectType: 'sign-in event',
+    glossary: ['Cloud app'],
+    pathTargets: ['user', 'device', 'cloudApp', 'conditionalAccessPolicy', 'networkLocation'],
+    nextStep: 'Inspect connected Conditional Access policies and device state to explain why access succeeded or failed.',
+    summary: ({ objectType }) => `This is a ${objectType}. It captures an authentication attempt and its Conditional Access evaluation.`,
+  },
   device: {
     objectType: 'managed device',
     glossary: ['Primary user', 'Detected app'],
