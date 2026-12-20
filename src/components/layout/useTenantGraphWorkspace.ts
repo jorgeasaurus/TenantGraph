@@ -40,21 +40,28 @@ export function createSearchRequestGate() {
   };
 }
 
+export type ExpansionTaskContext = {
+  isCurrent: () => boolean;
+  isSessionCurrent: () => boolean;
+};
+
 export function createExpansionDeduplicator() {
   const inFlight = new Map<string, { depth: number; promise: Promise<void>; requestId: number }>();
   const latestRequestByNode = new Map<string, number>();
   let nextRequestId = 0;
+  let sessionVersion = 0;
 
   return {
     clear() {
       inFlight.clear();
       latestRequestByNode.clear();
       nextRequestId += 1;
+      sessionVersion += 1;
     },
     run(
       nodeId: string,
       depth: number,
-      task: (isCurrent: () => boolean) => Promise<void>,
+      task: (context: ExpansionTaskContext) => Promise<void>,
     ): Promise<void> {
       const existing = inFlight.get(nodeId);
       if (existing && existing.depth >= depth) {
@@ -62,10 +69,12 @@ export function createExpansionDeduplicator() {
       }
 
       const requestId = ++nextRequestId;
+      const capturedSession = sessionVersion;
       latestRequestByNode.set(nodeId, requestId);
-      const isCurrent = () => latestRequestByNode.get(nodeId) === requestId;
+      const isSessionCurrent = () => sessionVersion === capturedSession;
+      const isCurrent = () => isSessionCurrent() && latestRequestByNode.get(nodeId) === requestId;
 
-      const promise = task(isCurrent).finally(() => {
+      const promise = task({ isCurrent, isSessionCurrent }).finally(() => {
         if (inFlight.get(nodeId)?.requestId === requestId) {
           inFlight.delete(nodeId);
         }
@@ -178,18 +187,21 @@ export function useTenantGraphWorkspace(client: GraphClient) {
         return;
       }
 
-      return expansionDeduper.run(node.id, targetDepth, async (isCurrent) => {
+      return expansionDeduper.run(node.id, targetDepth, async ({ isCurrent, isSessionCurrent }) => {
         dispatch({ type: 'startExpand', nodeId: node.id });
 
         try {
           const result = await expandTenantNode(client, node, targetDepth);
-          if (!isCurrent()) {
+          if (!isSessionCurrent()) {
             return;
           }
+          // Merge successful results even if a deeper request superseded this one,
+          // while preserving busyNodeId until the newer deeper request completes.
           dispatch({
             type: 'expandLoaded',
             nodeId: node.id,
             depth: targetDepth,
+            keepBusy: !isCurrent(),
             result,
           });
         } catch (expandError) {
@@ -259,9 +271,11 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
   const runSearch = useCallback(
     async (explicitTerm?: string) => {
-      const query = (explicitTerm ?? searchTermRef.current).trim();
-      if (!shouldTriggerRemoteSearch(query)) {
+      const liveTerm = searchTermRef.current.trim();
+      const query = (explicitTerm ?? liveTerm).trim();
+      if (!shouldTriggerRemoteSearch(query) || (explicitTerm !== undefined && query !== liveTerm)) {
         searchGate.cancel();
+        dispatch({ type: 'searchCancelled' });
         return;
       }
 
@@ -271,11 +285,11 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
       try {
         const result = await searchTenantObjects(client, query, visibleTypes);
-        if (
-          !searchGate.isCurrent(requestId) ||
-          !shouldTriggerRemoteSearch(searchTermRef.current) ||
-          searchTermRef.current.trim() !== query
-        ) {
+        if (!searchGate.isCurrent(requestId)) {
+          return;
+        }
+        if (!shouldTriggerRemoteSearch(searchTermRef.current) || searchTermRef.current.trim() !== query) {
+          dispatch({ type: 'searchCancelled' });
           return;
         }
         dispatch({
@@ -283,11 +297,11 @@ export function useTenantGraphWorkspace(client: GraphClient) {
           result,
         });
       } catch (searchError) {
-        if (
-          !searchGate.isCurrent(requestId) ||
-          !shouldTriggerRemoteSearch(searchTermRef.current) ||
-          searchTermRef.current.trim() !== query
-        ) {
+        if (!searchGate.isCurrent(requestId)) {
+          return;
+        }
+        if (!shouldTriggerRemoteSearch(searchTermRef.current) || searchTermRef.current.trim() !== query) {
+          dispatch({ type: 'searchCancelled' });
           return;
         }
         dispatch({

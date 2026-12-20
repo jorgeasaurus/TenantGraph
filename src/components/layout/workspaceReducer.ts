@@ -87,7 +87,7 @@ export type WorkspaceAction =
   | { type: 'closeInspector' }
   | { type: 'closeLeftDrawer' }
   | { type: 'expandFailed'; error: string }
-  | { type: 'expandLoaded'; depth: number; nodeId: string; result: TenantGraphResult }
+  | { type: 'expandLoaded'; depth: number; keepBusy?: boolean; nodeId: string; result: TenantGraphResult }
   | { type: 'focusPathStep'; nodeId: string }
   | { type: 'jumpHistory'; index: number }
   | { type: 'navigateBack' }
@@ -98,6 +98,7 @@ export type WorkspaceAction =
   | { type: 'pinPath'; sourceId: string; targetId: string; extraNodes?: TenantNode[] }
   | { type: 'projectSignInEvent'; event: SignInEvent; policyFilter: ConditionalAccessPolicyGraphFilter }
   | { type: 'resetFilters' }
+  | { type: 'searchCancelled' }
   | { type: 'searchFailed'; error: string }
   | { type: 'searchLoaded'; result: TenantGraphResult }
   | { type: 'selectCluster'; zoneId: string }
@@ -183,7 +184,11 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     case 'expandLoaded':
       return {
         ...applyResult(state, action.result),
-        busyNodeId: state.busyNodeId === action.nodeId ? undefined : state.busyNodeId,
+        busyNodeId: action.keepBusy
+          ? state.busyNodeId
+          : state.busyNodeId === action.nodeId
+            ? undefined
+            : state.busyNodeId,
         expandedDepthByNode: shouldMarkExpanded(action.result)
           ? {
               ...state.expandedDepthByNode,
@@ -321,6 +326,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         typeFilter: nextTypeFilter,
       };
     }
+    case 'searchCancelled':
+      return state.searching ? { ...state, searching: false } : state;
     case 'searchFailed':
       return { ...state, error: action.error, searching: false };
     case 'searchLoaded':

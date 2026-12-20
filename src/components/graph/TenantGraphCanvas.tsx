@@ -642,7 +642,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     if (result.resetPerformed) {
       pendingResetFitRef.current = true;
     }
-    if (result.structureChanged) {
+    if (result.structureChanged || result.metadataChanged) {
       bump();
     }
   }, [

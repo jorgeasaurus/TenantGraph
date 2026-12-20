@@ -769,11 +769,21 @@ export class SvgGraphStore {
   syncFromGraph(
     graph: TenantGraph,
     options: SyncOptions,
-  ): { addedCount: number; resetPerformed: boolean; structureChanged: boolean } {
+  ): {
+    addedCount: number;
+    metadataChanged: boolean;
+    resetPerformed: boolean;
+    structureChanged: boolean;
+  } {
     if (graph.nodes.length === 0) {
       const hadNodes = this.nodes.size > 0;
       this.clear();
-      return { addedCount: 0, resetPerformed: hadNodes, structureChanged: hadNodes };
+      return {
+        addedCount: 0,
+        metadataChanged: false,
+        resetPerformed: hadNodes,
+        structureChanged: hadNodes,
+      };
     }
 
     const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
@@ -799,6 +809,7 @@ export class SvgGraphStore {
 
     let resetPerformed = false;
     let structureChanged = false;
+    let metadataChanged = false;
     let addedCount = 0;
 
     // 1. Explicit lens/filter seed OR focus changed/filtered out -> focus-first reset
@@ -834,8 +845,10 @@ export class SvgGraphStore {
             this.removeNodeInternal(key);
             structureChanged = true;
           } else {
-            if (hasNodeVisualChange(gNode.node, fresh)) {
+            if (gNode.node.label !== fresh.label || gNode.node.type !== fresh.type) {
               structureChanged = true;
+            } else if (hasNodeVisualChange(gNode.node, fresh) || gNode.node.raw !== fresh.raw) {
+              metadataChanged = true;
             }
             gNode.node = fresh;
             gNode.nodeType = fresh.type;
@@ -856,7 +869,7 @@ export class SvgGraphStore {
           gEdge.edgeType = freshEdge.type;
           gEdge.label = freshEdge.label ?? relationshipLabel(freshEdge);
           gEdge.semanticKey = edgeSemanticKey(freshEdge);
-          structureChanged = true;
+          metadataChanged = true;
         }
       }
 
@@ -978,7 +991,7 @@ export class SvgGraphStore {
       structureChanged = true;
     }
 
-    return { addedCount, resetPerformed, structureChanged };
+    return { addedCount, metadataChanged, resetPerformed, structureChanged };
   }
 
   /**

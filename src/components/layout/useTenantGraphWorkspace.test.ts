@@ -423,25 +423,25 @@ describe('Claude Fable re-review fixes (H1, H2, M2, M9, M12)', () => {
     expect(matches.map((node) => node.id)).toEqual(['app:kier']);
   });
 
-  it('Bugbot #4: deeper expansion invalidates shallower in-flight expansion and reducer never downgrades depth', async () => {
+  it('Bugbot #4: deeper expansion supersedes shallower errors while keeping shallower results mergeable and preserving busyNodeId', async () => {
     const deduper = createExpansionDeduplicator();
     let resolveShallow!: () => void;
     let resolveDeep!: () => void;
-    let shallowStillCurrent: boolean | undefined;
-    let deepStillCurrent: boolean | undefined;
+    let shallowCtx: { isCurrent: boolean; isSessionCurrent: boolean } | undefined;
+    let deepCtx: { isCurrent: boolean; isSessionCurrent: boolean } | undefined;
 
-    const pShallow = deduper.run('user:mark', 1, async (isCurrent) => {
+    const pShallow = deduper.run('user:mark', 1, async ({ isCurrent, isSessionCurrent }) => {
       await new Promise<void>((resolve) => {
         resolveShallow = resolve;
       });
-      shallowStillCurrent = isCurrent();
+      shallowCtx = { isCurrent: isCurrent(), isSessionCurrent: isSessionCurrent() };
     });
 
-    const pDeep = deduper.run('user:mark', 2, async (isCurrent) => {
+    const pDeep = deduper.run('user:mark', 2, async ({ isCurrent, isSessionCurrent }) => {
       await new Promise<void>((resolve) => {
         resolveDeep = resolve;
       });
-      deepStillCurrent = isCurrent();
+      deepCtx = { isCurrent: isCurrent(), isSessionCurrent: isSessionCurrent() };
     });
 
     resolveDeep();
@@ -449,32 +449,50 @@ describe('Claude Fable re-review fixes (H1, H2, M2, M9, M12)', () => {
     resolveShallow();
     await pShallow;
 
-    expect(deepStillCurrent).toBe(true);
-    expect(shallowStillCurrent).toBe(false);
+    expect(deepCtx).toEqual({ isCurrent: true, isSessionCurrent: true });
+    expect(shallowCtx).toEqual({ isCurrent: false, isSessionCurrent: true });
 
-    // Reducer also protects against depth downgrade
-    let state = workspaceReducer(initialWorkspaceState(), {
+    // Reducer merges superseded shallow results with keepBusy=true without clearing busyNodeId or downgrading depth
+    let state = workspaceReducer(initialWorkspaceState(), { type: 'startExpand', nodeId: 'user:mark' });
+    state = workspaceReducer(state, {
+      type: 'expandLoaded',
+      nodeId: 'user:mark',
+      depth: 1,
+      keepBusy: true,
+      result: { graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark' }], edges: [] }, warnings: [] },
+    });
+    expect(state.busyNodeId).toBe('user:mark');
+    expect(state.expandedDepthByNode['user:mark']).toBe(1);
+
+    state = workspaceReducer(state, {
       type: 'expandLoaded',
       nodeId: 'user:mark',
       depth: 2,
       result: { graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark' }], edges: [] }, warnings: [] },
     });
+    expect(state.busyNodeId).toBeUndefined();
     expect(state.expandedDepthByNode['user:mark']).toBe(2);
 
+    // A late shallower load never downgrades depth 2 -> 1
     state = workspaceReducer(state, {
       type: 'expandLoaded',
       nodeId: 'user:mark',
       depth: 1,
+      keepBusy: true,
       result: { graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark' }], edges: [] }, warnings: [] },
     });
     expect(state.expandedDepthByNode['user:mark']).toBe(2);
   });
 
-  it('Bugbot #1: changing searchTerm clears searching state immediately so stale queries cannot overwrite results', () => {
+  it('Bugbot #1: changing or cancelling search clears searching state immediately so it never gets stuck', () => {
     let state = workspaceReducer(initialWorkspaceState(), { type: 'setSearchTerm', searchTerm: 'mark' });
     state = workspaceReducer(state, { type: 'startSearch' });
     expect(state.searching).toBe(true);
 
+    state = workspaceReducer(state, { type: 'searchCancelled' });
+    expect(state.searching).toBe(false);
+
+    state = workspaceReducer(state, { type: 'startSearch' });
     state = workspaceReducer(state, { type: 'setSearchTerm', searchTerm: 'helly' });
     expect(state.searching).toBe(false);
     expect(state.remoteResults).toEqual([]);

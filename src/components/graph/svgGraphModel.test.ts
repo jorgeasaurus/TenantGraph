@@ -407,7 +407,8 @@ describe('SvgGraphStore focus-first progressive model', () => {
       edges: baseGraph.edges,
     };
     const updated = store.syncFromGraph(updatedGraph, { centralNodeId: 'user:mark' });
-    expect(updated.structureChanged).toBe(true);
+    expect(updated.metadataChanged).toBe(true);
+    expect(updated.structureChanged).toBe(false);
     const refreshedDevice = store.nodes.get('device:d1');
     expect(refreshedDevice?.type === 'object' ? refreshedDevice.node.metadata?.compliance : null).toBe(
       'noncompliant',
