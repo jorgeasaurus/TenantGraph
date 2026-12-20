@@ -7,7 +7,7 @@ import { adminConsentUrl, hasMsalConfig, missingEnvVars } from './auth/msal';
 import { signOutWithMicrosoft } from './auth/signOut';
 import { createGraphClient, type GraphClient } from './graph/client';
 import { sampleTenantClient } from './demo/sampleTenantClient';
-import { requestedDemoTenantMode, type DemoTenantMode } from './demo/demoMode';
+import { buildDemoTenantUrl, requestedDemoTenantMode, type DemoTenantMode } from './demo/demoMode';
 
 type AppProps = {
   hasMsalProvider?: boolean;
@@ -20,7 +20,7 @@ export default function App({ hasMsalProvider = true }: AppProps) {
     setDemoMode('sample');
   };
   const closeDemoTenant = () => {
-    const nextUrl = demoTenantUrl('none');
+    const nextUrl = buildDemoTenantUrl(window.location.href, 'none');
     if (!hasMsalProvider && hasMsalConfig) {
       window.location.assign(nextUrl);
       return;
@@ -107,23 +107,8 @@ function DevStressAppShell({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
-function demoTenantUrl(mode: DemoTenantMode): string {
-  const url = new URL(window.location.href);
-  if (mode === 'sample') {
-    url.searchParams.set('sampleTenant', '1');
-    url.searchParams.delete('stressTenant');
-  } else if (import.meta.env.DEV && mode === 'stress') {
-    url.searchParams.set('stressTenant', '1');
-    url.searchParams.delete('sampleTenant');
-  } else {
-    url.searchParams.delete('sampleTenant');
-    url.searchParams.delete('stressTenant');
-  }
-  return `${url.pathname}${url.search}${url.hash}`;
-}
-
 function setDemoTenantUrlState(mode: DemoTenantMode): void {
-  window.history.replaceState(null, '', demoTenantUrl(mode));
+  window.history.replaceState(null, '', buildDemoTenantUrl(window.location.href, mode));
 }
 
 function LiveAppShell() {

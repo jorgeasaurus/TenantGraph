@@ -2,7 +2,7 @@ import type { AccountInfo } from '@azure/msal-browser';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initializeMsalAccount } from '../auth/bootstrapMsal';
-import { requestedDemoTenantMode, shouldBypassMsalBootstrap } from '../demo/demoMode';
+import { buildDemoTenantUrl, requestedDemoTenantMode, shouldBypassMsalBootstrap } from '../demo/demoMode';
 import { AppFallbackScreen } from './AppFallbackScreen';
 import { ErrorBoundary } from './ErrorBoundary';
 
@@ -79,5 +79,16 @@ describe('shouldBypassMsalBootstrap', () => {
     expect(shouldBypassMsalBootstrap(true, '?stressTenant=1', false)).toBe(false);
     expect(shouldBypassMsalBootstrap(true, '', false)).toBe(false);
     expect(shouldBypassMsalBootstrap(false, '', false)).toBe(true);
+  });
+
+  it('builds a same-origin absolute URL and neutralizes protocol-relative paths on exit', () => {
+    const exitUrl = buildDemoTenantUrl(
+      'https://tenantgraph.com//attacker.example/?sampleTenant=1&view=flow#section',
+      'none',
+      false,
+    );
+
+    expect(exitUrl).toBe('https://tenantgraph.com/attacker.example/?view=flow#section');
+    expect(new URL(exitUrl).origin).toBe('https://tenantgraph.com');
   });
 });
