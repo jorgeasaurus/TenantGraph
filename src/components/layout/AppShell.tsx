@@ -76,7 +76,12 @@ export function AppShell({
   const signInInvestigation = useSignInInvestigation(
     client,
     derived.selectedEdge ? undefined : derived.selectedNode,
-    { autoLoad: effectiveInspectorOpen && state.inspectorTab === 'signins' && !sampleGuideOpen },
+    {
+      autoLoad:
+        effectiveInspectorOpen &&
+        state.inspectorTab === 'signins' &&
+        (!sampleGuideOpen || isSampleTenant),
+    },
   );
   const shortcutHint = commandShortcutLabel();
   const shellRef = useWorkspaceMotion({
@@ -252,6 +257,7 @@ export function AppShell({
       disableAutoWalkthrough ||
       state.loading ||
       state.graph.nodes.length === 0 ||
+      state.omniboxOpen ||
       autoWalkthroughKeyRef.current === effectiveWalkthroughKey
     ) {
       return undefined;
@@ -263,10 +269,10 @@ export function AppShell({
     }
 
     const frame = window.requestAnimationFrame(() => {
-      autoWalkthroughKeyRef.current = effectiveWalkthroughKey;
       if (state.omniboxOpen || hasOpenModalDialog()) {
         return;
       }
+      autoWalkthroughKeyRef.current = effectiveWalkthroughKey;
       markWalkthroughSeen(effectiveWalkthroughKey);
       setSampleGuideOpen(true);
     });

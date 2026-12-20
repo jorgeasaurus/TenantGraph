@@ -59,9 +59,9 @@ export const sampleGuideSteps = [
   {
     id: 'return',
     scrollBlock: 'center',
-    target: '[data-guide="guide-button"]',
+    target: '[data-guide="guide-button"], [data-guide="account-menu"]',
     title: 'Reopen this walkthrough anytime (Esc to close)',
-    body: 'The sample tenant runs on local example data. Exit sample mode from the account menu when you are ready to connect a live tenant.',
+    body: 'The sample tenant runs on local example data. Reopen this tour from the ? button or account menu, and exit sample mode when you are ready to connect a live tenant.',
   },
 ] as const satisfies readonly SampleGuideStep[];
 
@@ -80,7 +80,7 @@ export function walkthroughStepsForMode(isSampleTenant: boolean): readonly Sampl
     if (step.id === 'return') {
       return {
         ...step,
-        body: 'This walkthrough appears automatically only on your first sign-in. Click the ? icon in the top bar anytime to replay it.',
+        body: 'This walkthrough appears automatically only on your first sign-in. Reopen it anytime from the ? button in the top bar or the account menu on mobile.',
       };
     }
     return step;

@@ -33,6 +33,7 @@ import {
   NODE_LIMIT,
   SvgGraphStore,
   truncateLabel,
+  type FlowLane,
   type GraphLayoutMode,
   type SvgGEdge,
   type SvgGNode,
@@ -307,6 +308,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   }, [applyHitAreas]);
 
   const isFlowLayoutRef = useRef(false);
+  const activeLanesRef = useRef<readonly FlowLane[] | null>(null);
 
   const applyPositions = useCallback(() => {
     const sim = simRef.current;
@@ -442,11 +444,22 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
         y1 = Math.max(y1, ny);
       }
 
-      // Leave clean margin for node labels, flow lane headers, and HUD pills
+      // Leave clean margin for node labels and HUD pills
       x0 -= 86;
       x1 += 86;
-      y0 -= isFlowLayoutRef.current ? 78 : 44;
+      y0 -= 44;
       y1 += 56;
+
+      // Expand bounds to encompass Flow lane header pills and vertical rails so nothing clips
+      const activeLanes = activeLanesRef.current;
+      if (activeLanes && activeLanes.length > 0) {
+        for (const lane of activeLanes) {
+          x0 = Math.min(x0, lane.x - 84);
+          x1 = Math.max(x1, lane.x + 84);
+          y0 = Math.min(y0, lane.topY - 56);
+          y1 = Math.max(y1, lane.bottomY + 20);
+        }
+      }
 
       const padX = w < 520 ? 18 : 48;
       const rightInset = w > 980 ? Math.min(rightInsetRef.current, Math.max(0, w * 0.45)) : 0;
@@ -687,14 +700,19 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   );
 
   // Stable signature so clicking/dragging/pinning inside Causal Flow or Path never retriggers re-fit (M1),
-  // while toggling Topology <-> Flow cleanly triggers a smooth layout transition & fit!
+  // while toggling Topology <-> Flow or lane/order changes cleanly trigger a smooth layout transition & fit!
   const highlightSig = useMemo(() => {
     if (!highlight) {
       return '';
     }
     const modeTag = highlight.dimOthers === false ? 'flow' : 'chain';
     const laneTag = (highlight.lanes ?? []).map((lane) => `${lane.id}:${lane.count}`).join(',');
-    const nKeys = [...highlight.nodes].sort().join(',');
+    const targetTag = highlight.columnTargets
+      ? [...highlight.columnTargets.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, pos]) => `${k}@${Math.round(pos.x)},${Math.round(pos.y)}`)
+          .join(',')
+      : [...highlight.nodes].sort().join(',');
     const eKeys = highlight.dimOthers === false ? '' : [...highlight.edges].sort().join(',');
     const sKeys = highlight.steps
       ? [...highlight.steps.entries()]
@@ -702,7 +720,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
           .map(([k, v]) => `${k}:${v}`)
           .join(',')
       : '';
-    return `${modeTag}|${laneTag}|${nKeys}|${eKeys}|${sKeys}`;
+    return `${modeTag}|${laneTag}|${targetTag}|${eKeys}|${sKeys}`;
   }, [highlight]);
 
   // ---- Push visible structure & causal forces into simulation before paint ------------------
@@ -725,6 +743,18 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     const colTargets = highlight?.columnTargets;
     const isGeneralFlow = Boolean(highlight && highlight.dimOthers === false);
     isFlowLayoutRef.current = Boolean(highlight?.lanes && highlight.lanes.length > 0);
+    activeLanesRef.current = highlight?.lanes ?? null;
+    sim.force(
+      'collide',
+      forceCollide<SvgGNode>((node) => {
+        if (isGeneralFlow) {
+          return node.type === 'aggregate' ? 38 : 32;
+        }
+        return node.type === 'aggregate' ? 44 : 36;
+      })
+        .strength(0.9)
+        .iterations(1),
+    );
     sim.force(
       'x',
       forceX<SvgGNode>((node) => {

@@ -1227,15 +1227,12 @@ export function buildCausalHighlight(
     return { nodes, edges, steps, edgeLabels, columnTargets, lanes, dimOthers: true };
   }
 
-  // 2. Causal Flow mode or active sign-in event subgraph: build clean left-to-right CA causal chain!
+  // 2. Active sign-in event selected: build focused left-to-right CA causal chain!
+  // Only takes precedence over general Flow lanes when a sign-in event itself is selected.
   const signInNodes = store.objectNodes().filter((obj) => obj.nodeType === 'signInEvent');
-  if (signInNodes.length > 0 && (options.layoutMode === 'causalFlow' || signInNodes.some((n) => n.key === options.selectedNodeId))) {
-    const primarySignIn =
-      signInNodes.find((n) => n.key === options.selectedNodeId) ??
-      signInNodes.find((n) =>
-        store.edgesOf(n.key).some((e) => e.edgeType === 'blockedBy'),
-      ) ??
-      signInNodes[0];
+  const selectedSignIn = signInNodes.find((n) => n.key === options.selectedNodeId);
+  if (selectedSignIn) {
+    const primarySignIn = selectedSignIn;
 
     const nodes = new Set<string>([primarySignIn.key]);
     const edges = new Set<string>();
@@ -1305,7 +1302,7 @@ export function buildCausalHighlight(
     });
 
     if (actors.length > 0) {
-      placeColumn(actors, -300, 1, 'ca-actors', 'Actor & Origin');
+      placeColumn(actors, -300, 1, 'ca-actors', 'Actor & Device');
     }
     columnTargets.set(primarySignIn.key, { x: -105, y: 0 });
     steps.set(primarySignIn.key, actors.length > 0 ? 2 : 1);
@@ -1320,7 +1317,7 @@ export function buildCausalHighlight(
 
     const signInStep = steps.get(primarySignIn.key) ?? 1;
     if (resources.length > 0) {
-      placeColumn(resources, 100, signInStep + 1, 'ca-resources', 'Device & App');
+      placeColumn(resources, 100, signInStep + 1, 'ca-resources', 'Target App');
     }
     if (policies.length > 0) {
       placeColumn(
@@ -1425,7 +1422,7 @@ export function buildCausalHighlight(
         return aLabel.localeCompare(bLabel);
       });
 
-      const gap = sorted.length > 10 ? 64 : sorted.length > 6 ? 76 : 92;
+      const gap = sorted.length > 10 ? 78 : sorted.length > 6 ? 86 : 96;
       const startY = -((sorted.length - 1) * gap) / 2;
       sorted.forEach((node, idx) => {
         columnTargets.set(node.key, { x, y: startY + idx * gap });

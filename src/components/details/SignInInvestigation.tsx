@@ -195,11 +195,17 @@ function SignInInvestigationView({
         </>
       )}
 
+      {state.loading && state.events.length === 0 && (
+        <p className="muted">
+          Loading recent sign-ins to see whether Conditional Access applied to this object…
+        </p>
+      )}
+
       {!state.loading && !state.error && state.events.length === 0 && (
         <p className="muted">
           {state.hasLoaded
             ? 'No sign-ins matched this object and filter set.'
-            : 'Loading recent sign-ins to see whether Conditional Access applied to this object…'}
+            : 'Click Load Sign-Ins to query recent sign-in logs and Conditional Access evaluations.'}
         </p>
       )}
     </div>

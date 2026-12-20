@@ -211,7 +211,7 @@ export function Toolbar({
         )}
 
         <details className="account-menu" ref={accountMenuRef}>
-          <summary aria-label="Account menu" title={accountName}>
+          <summary data-guide="account-menu" aria-label="Account menu" title={accountName}>
             <UserCircle size={18} aria-hidden="true" />
             <span>{initials(accountName)}</span>
           </summary>

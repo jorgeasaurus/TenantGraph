@@ -80,7 +80,11 @@ export function SampleTenantGuide({
     }
 
     const measureTarget = (scrollIntoViewIfNeeded: boolean) => {
-      const target = document.querySelector<HTMLElement>(step.target!);
+      const candidates = [...document.querySelectorAll<HTMLElement>(step.target!)];
+      const target = candidates.find((el) => {
+        const candidateRect = el.getBoundingClientRect();
+        return candidateRect.width > 0 || candidateRect.height > 0;
+      });
       if (!target) {
         setTargetRect(undefined);
         return;

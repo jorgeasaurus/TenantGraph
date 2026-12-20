@@ -245,13 +245,23 @@ describe('SvgGraphStore focus-first progressive model', () => {
     const store = new SvgGraphStore();
     store.syncFromGraph(graph, { centralNodeId: 'user:mark', layoutMode: 'causalFlow' });
 
-    // Causal flow highlight for sign-in event
-    const causalHl = buildCausalHighlight(store, { layoutMode: 'causalFlow' });
+    // Causal flow highlight when the sign-in event is selected
+    const causalHl = buildCausalHighlight(store, {
+      layoutMode: 'causalFlow',
+      selectedNodeId: 'signInEvent:evt-1',
+    });
     expect(causalHl).not.toBeNull();
+    expect(causalHl?.dimOthers).toBe(true);
     expect(causalHl?.nodes.has('user:mark')).toBe(true);
     expect(causalHl?.nodes.has('signInEvent:evt-1')).toBe(true);
     expect(causalHl?.nodes.has('conditionalAccessPolicy:ca-1')).toBe(true);
     expect(causalHl?.nodes.has('group:unrelated')).toBe(false);
+    expect(causalHl?.lanes?.map((lane) => lane.label)).toEqual([
+      'Actor & Device',
+      'Sign-In Event',
+      'Target App',
+      'CA Policies',
+    ]);
     // Left-to-right X ordering: User < Sign-in Event < Cloud App < CA Policy
     const userX = causalHl?.columnTargets?.get('user:mark')?.x ?? 0;
     const signInX = causalHl?.columnTargets?.get('signInEvent:evt-1')?.x ?? 0;
@@ -260,6 +270,14 @@ describe('SvgGraphStore focus-first progressive model', () => {
     expect(userX).toBeLessThan(signInX);
     expect(signInX).toBeLessThan(appX);
     expect(appX).toBeLessThan(caX);
+
+    // When a non-sign-in node is selected in Flow mode, general Flow lanes run instead of dimming the graph
+    const generalFlowWithSignIn = buildCausalHighlight(store, {
+      layoutMode: 'causalFlow',
+      selectedNodeId: 'user:mark',
+    });
+    expect(generalFlowWithSignIn?.dimOthers).toBe(false);
+    expect(generalFlowWithSignIn?.nodes.has('group:unrelated')).toBe(true);
 
     // Explicit active path gets exact 1, 2, 3 numbered steps
     const pathHl = buildCausalHighlight(store, {
