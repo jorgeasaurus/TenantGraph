@@ -13,6 +13,8 @@ import {
 } from './readableNodeConfig';
 import { policyNodeTypes } from './typePresentation';
 
+const textCollator = new Intl.Collator(undefined);
+
 export type ReadableNodeSummary = {
   objectType: string;
   summary: string;
@@ -130,21 +132,44 @@ export function describeReadableRelationship(
         label,
         sentence: `${sourceName} was blocked by ${targetName}.`,
       };
-    case 'evaluatedPolicy':
+    case 'evaluatedPolicy': {
+      const caOutcome = String(edge.metadata?.caOutcome ?? '').toLowerCase();
+      const caResult = String(edge.metadata?.caResult ?? '').toLowerCase();
+      if (caOutcome === 'reportonlyfailure' || caResult.includes('reportonlyfailure') || caResult.includes('reportonlyinterrupted')) {
+        return {
+          label,
+          sentence: `${targetName} would have blocked ${sourceName} in report-only mode.`,
+        };
+      }
       return {
         label,
         sentence: `${targetName} evaluated ${sourceName}.`,
       };
+    }
     case 'grantedBy':
       return {
         label,
         sentence: `${sourceName} was granted by ${targetName}.`,
       };
-    case 'filteredBy':
+    case 'filteredBy': {
+      const filterMode = String(edge.metadata?.filterMode ?? '').toLowerCase();
+      if (filterMode === 'exclude') {
+        return {
+          label,
+          sentence: `${targetName} excludes matching devices from ${sourceName}.`,
+        };
+      }
+      if (filterMode === 'include') {
+        return {
+          label,
+          sentence: `${targetName} limits ${sourceName} to matching devices.`,
+        };
+      }
       return {
         label,
         sentence: `${targetName} limits when ${sourceName} applies.`,
       };
+    }
     case 'member':
       return {
         label,
@@ -166,6 +191,12 @@ export function describeReadableRelationship(
         sentence: `${targetName} controls admin visibility for ${sourceName}.`,
       };
     case 'target':
+      if (edge.metadata?.targetMode === 'exclude') {
+        return {
+          label,
+          sentence: `${sourceName} excludes ${targetName}.`,
+        };
+      }
       return {
         label,
         sentence: `${sourceName} targets ${targetName}.`,
@@ -274,13 +305,10 @@ export function readablePathCandidates(
     ...policyNodeTypes,
   ]);
 
+  const reachable = reachableNodeIds(graph, selectedNode.id);
   const candidates: TenantNode[] = [];
   for (const node of graph.nodes) {
-    if (
-      node.id !== selectedNode.id &&
-      fallbackTypes.has(node.type) &&
-      explainReadablePath(graph, selectedNode.id, node.id)
-    ) {
+    if (node.id !== selectedNode.id && fallbackTypes.has(node.type) && reachable.has(node.id)) {
       candidates.push(node);
     }
   }
@@ -291,8 +319,8 @@ export function readablePathCandidates(
       const secondRank = preferredTypes.has(second.type) ? 0 : 1;
       return (
         firstRank - secondRank ||
-        readableObjectType(first).localeCompare(readableObjectType(second)) ||
-        first.label.localeCompare(second.label)
+        textCollator.compare(readableObjectType(first), readableObjectType(second)) ||
+        textCollator.compare(first.label, second.label)
       );
     })
     .slice(0, 40)
@@ -508,6 +536,37 @@ function guardrailDetail(counts: Map<string, number>): string | undefined {
   }
 
   return parts.length > 0 ? parts.join(', ') : undefined;
+}
+
+function reachableNodeIds(graph: TenantGraph, startId: string): Set<string> {
+  const adjacency = new Map<string, string[]>();
+  for (const edge of graph.edges) {
+    const fromSource = adjacency.get(edge.source);
+    if (fromSource) {
+      fromSource.push(edge.target);
+    } else {
+      adjacency.set(edge.source, [edge.target]);
+    }
+    const fromTarget = adjacency.get(edge.target);
+    if (fromTarget) {
+      fromTarget.push(edge.source);
+    } else {
+      adjacency.set(edge.target, [edge.source]);
+    }
+  }
+
+  const visited = new Set<string>([startId]);
+  const queue = [startId];
+  for (let index = 0; index < queue.length; index += 1) {
+    const current = queue[index];
+    for (const neighbor of adjacency.get(current) ?? []) {
+      if (!visited.has(neighbor)) {
+        visited.add(neighbor);
+        queue.push(neighbor);
+      }
+    }
+  }
+  return visited;
 }
 
 function shortestPath(

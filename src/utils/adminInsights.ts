@@ -160,9 +160,20 @@ function tenantFindings(graph: TenantGraph): AdminFinding[] {
 
     if (node.type === 'appAssignment') {
       const targetEdges = graph.edges.filter((edge) => edge.source === node.id && edge.type === 'target');
-      const hasBroadTarget = targetEdges.some((edge) => isBroadTarget(nodes.get(edge.target)));
+      const includedTargetEdges = targetEdges.filter((edge) => edge.metadata?.targetMode !== 'exclude');
+      const excludedTargetEdges = targetEdges.filter((edge) => edge.metadata?.targetMode === 'exclude');
+      const hasBroadTarget = includedTargetEdges.some((edge) => isBroadTarget(nodes.get(edge.target)));
       const intent = metadataText(node, 'intent') ?? node.label;
-      if (hasBroadTarget || intent.toLowerCase() === 'required') {
+      if (excludedTargetEdges.length > 0) {
+        findings.push({
+          id: `${node.id}:assignment-exclusion`,
+          severity: 'info',
+          title: `${intent} assignment excludes ${excludedTargetEdges.length} target${excludedTargetEdges.length === 1 ? '' : 's'}`,
+          detail: 'Verify exclusion groups so emergency or privileged targets are not unintentionally bypassed.',
+          nodeId: node.id,
+        });
+      }
+      if (hasBroadTarget || (includedTargetEdges.length > 0 && intent.toLowerCase() === 'required') || (targetEdges.length === 0 && intent.toLowerCase() === 'required')) {
         findings.push({
           id: `${node.id}:assignment-impact`,
           severity: hasBroadTarget ? 'warning' : 'info',

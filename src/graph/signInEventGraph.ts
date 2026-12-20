@@ -85,12 +85,48 @@ export function signInEventToGraph(
     });
   }
 
+  if (event.deviceDetail && (event.deviceDetail.deviceId || event.deviceDetail.displayName)) {
+    const deviceKey = event.deviceDetail.deviceId || stableHash(event.deviceDetail.displayName || event.id).toString(16);
+    const deviceNodeId = `device:signin-${deviceKey}`;
+    const compliance =
+      event.deviceDetail.isCompliant === true
+        ? 'compliant'
+        : event.deviceDetail.isCompliant === false
+          ? 'noncompliant'
+          : undefined;
+    nodes.set(deviceNodeId, {
+      id: deviceNodeId,
+      type: 'device',
+      label: event.deviceDetail.displayName || event.deviceDetail.deviceId || 'Sign-in device',
+      subtitle: [event.deviceDetail.operatingSystem, compliance].filter(Boolean).join(' / ') || undefined,
+      metadata: {
+        compliance,
+        managed: event.deviceDetail.isManaged,
+        os: event.deviceDetail.operatingSystem,
+        signInProjected: true,
+        trustType: event.deviceDetail.trustType,
+      },
+    });
+    edges.push({
+      id: `${deviceNodeId}->${eventNodeId}:signedIn`,
+      source: deviceNodeId,
+      target: eventNodeId,
+      type: 'signedIn',
+      label: 'From device',
+      metadata: {
+        deviceCompliant: event.deviceDetail.isCompliant,
+        deviceManaged: event.deviceDetail.isManaged,
+      },
+    });
+  }
+
   for (const policy of event.ca.policies) {
     const edgeType = policyRelationshipType(policy.result);
     if (!policyMatchesGraphFilter(edgeType, policyFilter)) {
       continue;
     }
 
+    const caOutcome = policyOutcome(policy.result, edgeType);
     const policyNodeId = `conditionalAccessPolicy:${policy.id || stableHash(policy.displayName).toString(16)}`;
     nodes.set(policyNodeId, {
       id: policyNodeId,
@@ -98,6 +134,7 @@ export function signInEventToGraph(
       label: policy.displayName || 'Conditional Access policy',
       subtitle: policy.result,
       metadata: {
+        caOutcome,
         grantControls: policy.enforcedGrantControls.join(', '),
         sessionControls: policy.enforcedSessionControls.join(', '),
         result: policy.result,
@@ -108,7 +145,11 @@ export function signInEventToGraph(
       source: eventNodeId,
       target: policyNodeId,
       type: edgeType,
-      label: edgeType === 'blockedBy' ? 'Blocked by' : edgeType === 'grantedBy' ? 'Granted by' : 'Evaluated policy',
+      label: policyEdgeLabel(caOutcome),
+      metadata: {
+        caOutcome,
+        caResult: policy.result,
+      },
     });
   }
 
@@ -143,7 +184,10 @@ export function replaceSignInEventProjection(
       return false;
     }
     if (
-      (node.type === 'cloudApp' || node.type === 'conditionalAccessPolicy' || node.type === 'networkLocation') &&
+      (node.type === 'cloudApp' ||
+        node.type === 'conditionalAccessPolicy' ||
+        node.type === 'networkLocation' ||
+        (node.type === 'device' && node.metadata?.signInProjected === true)) &&
       !retainedEdgeNodeIds.has(node.id)
     ) {
       return false;
@@ -180,6 +224,43 @@ function policyRelationshipType(result: string): TenantRelationshipType {
     return 'grantedBy';
   }
   return 'evaluatedPolicy';
+}
+
+function policyOutcome(result: string, edgeType: TenantRelationshipType): string {
+  const normalized = result.toLowerCase();
+  if (edgeType === 'blockedBy') {
+    return 'blocked';
+  }
+  if (edgeType === 'grantedBy') {
+    return 'granted';
+  }
+  if (normalized.startsWith('reportonly') && (normalized.includes('failure') || normalized.includes('interrupted'))) {
+    return 'reportOnlyFailure';
+  }
+  if (normalized.startsWith('reportonly') && normalized.includes('success')) {
+    return 'reportOnlySuccess';
+  }
+  if (normalized.includes('notapplied') || normalized.includes('notenabled')) {
+    return 'notApplied';
+  }
+  return 'evaluated';
+}
+
+function policyEdgeLabel(caOutcome: string): string {
+  switch (caOutcome) {
+    case 'blocked':
+      return 'Blocked by';
+    case 'granted':
+      return 'Granted by';
+    case 'reportOnlyFailure':
+      return 'Report-only block';
+    case 'reportOnlySuccess':
+      return 'Report-only pass';
+    case 'notApplied':
+      return 'Not applied';
+    default:
+      return 'Evaluated policy';
+  }
 }
 
 function signInResultLabel(event: SignInEvent): string {

@@ -57,6 +57,7 @@ interface TenantGraphDebugTelemetry {
   readonly lines: number;
   readonly nodeCount: number;
   readonly points: number;
+  readonly rebuildCount?: number;
   readonly renderCalls: number;
   readonly renderer: {
     readonly info: {

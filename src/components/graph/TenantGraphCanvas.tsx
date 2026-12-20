@@ -1,6 +1,7 @@
-import { useImperativeHandle, useState, type Ref } from 'react';
+import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
 import type { TenantGraph } from '../../models/tenantGraph';
 import { describeHover } from './graphHoverCopy';
+import { GraphLabelLayer, type GraphLabelLayerHandle } from './GraphLabelLayer';
 import { useNodeImageCache } from './useNodeImageCache';
 import { useTenantGraphRenderer, type TenantGraphHoverState } from './useTenantGraphRenderer';
 
@@ -35,15 +36,19 @@ export function TenantGraphCanvas({
   onSelectNode,
 }: TenantGraphCanvasProps) {
   const [hover, setHover] = useState<TenantGraphHoverState>();
+  const labelLayerRef = useRef<GraphLabelLayerHandle>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
   const { getImage, version: nodeImageVersion } = useNodeImageCache(graph.nodes);
   const { containerRef, fitView, resetView } = useTenantGraphRenderer({
     centralNodeId,
     focusedZoneId,
     getImage,
     graph,
+    labelLayerRef,
     nodeImageVersion,
     selectedEdgeId,
     selectedNodeId,
+    tooltipRef,
     onSelectCluster,
     onSelectEdge,
     onSelectNode,
@@ -52,7 +57,7 @@ export function TenantGraphCanvas({
 
   useImperativeHandle(ref, () => ({ fitView, resetView }), [fitView, resetView]);
 
-  const hoverCopy = hover ? describeHover(hover, graph) : undefined;
+  const hoverCopy = useMemo(() => (hover ? describeHover(hover, graph) : undefined), [graph, hover]);
 
   return (
     <section
@@ -61,8 +66,13 @@ export function TenantGraphCanvas({
       data-guide={dataGuide}
       ref={containerRef}
     >
+      <GraphLabelLayer ref={labelLayerRef} />
       {hover && hoverCopy && (
-        <div className="graph-tooltip" style={{ left: hover.x + 14, top: hover.y + 14 }}>
+        <div
+          className="graph-tooltip"
+          ref={tooltipRef}
+          style={{ transform: `translate3d(${Math.round(hover.initialX + 14)}px, ${Math.round(hover.initialY + 14)}px, 0)` }}
+        >
           <strong>{hoverCopy.title}</strong>
           <span>{hoverCopy.subtitle}</span>
           {hoverCopy.detail && <small>{hoverCopy.detail}</small>}
