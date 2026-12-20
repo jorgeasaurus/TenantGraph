@@ -65,10 +65,12 @@ const lastNames = [
   'Moreau',
 ] as const;
 
-export const stressUsers: GraphObject[] = Array.from({ length: 60 }, (_, index) => {
+export const stressUsers: GraphObject[] = Array.from({ length: 425 }, (_, index) => {
   const number = pad2(index + 1);
   const first = firstNames[index % firstNames.length];
-  const last = lastNames[Math.floor(index / firstNames.length) * 3 % lastNames.length] ?? lastNames[index % lastNames.length];
+  const last =
+    lastNames[(Math.floor(index / firstNames.length) * 3) % lastNames.length] ??
+    lastNames[index % lastNames.length];
   const displayName =
     index === 0
       ? 'Elena Vance'
@@ -80,7 +82,8 @@ export const stressUsers: GraphObject[] = Array.from({ length: 60 }, (_, index) 
   const slug = displayName.toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '');
   const upn = `${slug}@contoso-stress.example`;
   const department = departments[index % departments.length];
-  const jobTitle = index >= 58 ? 'Emergency Access Account' : jobTitles[index % jobTitles.length];
+  const jobTitle =
+    index === 58 || index === 59 ? 'Emergency Access Account' : jobTitles[index % jobTitles.length];
 
   return {
     id: `stress-user-${number}`,
@@ -154,11 +157,17 @@ const deviceProfiles: ReadonlyArray<{ os: string; manufacturer: string; model: s
   { os: 'Android', manufacturer: 'Samsung', model: 'Galaxy S25 Enterprise', prefix: 'AND-WRK' },
 ];
 
-export const stressManagedDevices: GraphObject[] = Array.from({ length: 96 }, (_, index) => {
+export const stressManagedDevices: GraphObject[] = Array.from({ length: 142 }, (_, index) => {
   const number = pad2(index + 1);
   const profile = deviceProfiles[index % deviceProfiles.length];
-  const isSharedKiosk = index >= 88;
-  const userIndex = isSharedKiosk ? undefined : index < 60 ? index : (index - 60) % 28;
+  const isSharedKiosk = index >= 88 && index < 96;
+  const userIndex = isSharedKiosk
+    ? undefined
+    : index < 60
+      ? index
+      : index < 96
+        ? (index - 60) % 28
+        : 60 + (index - 96);
   const primaryUser = userIndex !== undefined ? stressUsers[userIndex] : undefined;
   const complianceState =
     index % 7 === 1 ? 'noncompliant' : index % 11 === 4 ? 'unknown' : 'compliant';
@@ -349,8 +358,8 @@ function sliceUsers(start: number, count: number, step = 1): string[] {
 }
 
 const stressGroupMemberIds: Record<string, readonly string[]> = {
-  'stress-grp-all-corp-users': sliceUsers(0, 48, 1),
-  'stress-grp-all-managed-endpoints': sliceUsers(0, 44, 1),
+  'stress-grp-all-corp-users': sliceUsers(0, 415, 1),
+  'stress-grp-all-managed-endpoints': sliceUsers(0, 64, 1),
   'stress-grp-global-security-baseline': sliceUsers(0, 40, 1),
   'stress-grp-emea-engineering': sliceUsers(0, 28, 2),
   'stress-grp-na-commercial': sliceUsers(1, 28, 2),

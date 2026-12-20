@@ -30,6 +30,7 @@ import {
   buildCausalHighlight,
   clampTooltipCoords,
   NODE_KIND_META,
+  NODE_LIMIT,
   SvgGraphStore,
   truncateLabel,
   type GraphLayoutMode,
@@ -61,8 +62,13 @@ export type TenantGraphCanvasProps = {
   graph: TenantGraph;
   layoutMode?: GraphLayoutMode;
   ref?: Ref<TenantGraphCanvasHandle>;
+  resetVersion?: number;
+  rightInsetPx?: number;
+  seedNodeIds?: readonly string[];
+  seedVersion?: number;
   selectedEdgeId?: string;
   selectedNodeId?: string;
+  onCanvasNotice?: (message: string) => void;
   onCanvasStatsChange?: (stats: TenantGraphCanvasStats) => void;
   onClearSelection?: () => void;
   onExpandNode?: (nodeId: string) => void;
@@ -134,6 +140,11 @@ const isCoarsePointer = () =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(pointer: coarse)').matches;
 
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 function hitRadius(r: number, k: number, coarse: boolean): number {
   return coarse ? Math.max(r + 4, Math.min(HIT_MAX, TOUCH_HALF / Math.max(k, 0.25))) : r + 2;
 }
@@ -196,6 +207,10 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     graph,
     layoutMode = 'auto',
     ref,
+    resetVersion = 0,
+    rightInsetPx = 0,
+    seedNodeIds,
+    seedVersion,
     selectedEdgeId,
     selectedNodeId,
   } = props;
@@ -229,10 +244,14 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   const pendingResetFitRef = useRef(false);
   const lastPointerPosRef = useRef({ x: 0, y: 0 });
   const autoExpandedFocusRef = useRef(new Set<string>());
+  const lastResetVersionRef = useRef(resetVersion);
+  const lastHighlightSigRef = useRef('');
+  const rightInsetRef = useRef(rightInsetPx);
 
   const cbRef = useRef(props);
   useLayoutEffect(() => {
     coarseRef.current = isCoarsePointer();
+    rightInsetRef.current = rightInsetPx;
     cbRef.current = props;
   });
 
@@ -355,6 +374,11 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   const animateTo = useCallback(
     (target: ViewState, ms = 240) => {
       cancelAnimationFrame(animRef.current);
+      if (ms <= 0 || prefersReducedMotion()) {
+        viewRef.current = target;
+        applyView();
+        return;
+      }
       const from = { ...viewRef.current };
       const t0 = performance.now();
       const step = (now: number) => {
@@ -412,9 +436,10 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       y1 += 56;
 
       const padX = w < 520 ? 18 : 48;
+      const rightInset = w > 980 ? Math.min(rightInsetRef.current, Math.max(0, w * 0.45)) : 0;
       const padTop = 58;
       const padBottom = 64;
-      const availW = Math.max(120, w - padX * 2);
+      const availW = Math.max(120, w - padX * 2 - rightInset);
       const availH = Math.max(120, h - padTop - padBottom);
       const spanX = Math.max(120, x1 - x0);
       const spanY = Math.max(120, y1 - y0);
@@ -422,10 +447,11 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       const k = Math.max(K_MIN, Math.min(maxAutoK, availW / spanX, availH / spanY));
       const cx = (x0 + x1) / 2;
       const cy = (y0 + y1) / 2;
+      const centerX = padX + availW / 2;
       const centerY = padTop + availH / 2;
       const target: ViewState = {
         k,
-        x: w / 2 - cx * k,
+        x: centerX - cx * k,
         y: centerY - cy * k,
       };
       viewInitRef.current = true;
@@ -468,11 +494,12 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       if (!w || !h || dragRef.current) {
         return;
       }
+      const rightInset = w > 980 ? Math.min(rightInsetRef.current, Math.max(0, w * 0.45)) : 0;
       const v = viewRef.current;
       const out = (simRef.current?.nodes() ?? []).some((node) => {
         const sx = (node.x ?? 0) * v.k + v.x;
         const sy = (node.y ?? 0) * v.k + v.y;
-        return sx < 32 || sy < 52 || sx > w - 32 || sy > h - 56;
+        return sx < 32 || sy < 52 || sx > w - rightInset - 32 || sy > h - 56;
       });
       if (out) {
         fit(true);
@@ -517,6 +544,11 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
         return;
       }
       const res = store.expandObjectNode(nodeKey, cbRef.current.graph, { ignorePruned: true });
+      if (res.capped) {
+        cbRef.current.onCanvasNotice?.(
+          `Canvas limit of ${NODE_LIMIT} objects reached — prune nodes or reset to make room.`,
+        );
+      }
       if (res.added > 0 || res.deferred > 0 || node.expanded) {
         bump();
       }
@@ -582,12 +614,25 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     };
   }, [applyPositions]);
 
+  // ---- Reset Graph version handling (M4: clear auto-expand guard so focus re-expands cleanly) -
+  useLayoutEffect(() => {
+    if (resetVersion !== lastResetVersionRef.current) {
+      lastResetVersionRef.current = resetVersion;
+      autoExpandedFocusRef.current.clear();
+      store.clear();
+      pendingResetFitRef.current = true;
+      bump();
+    }
+  }, [bump, resetVersion, store]);
+
   // ---- Sync focus-first progressive store whenever TenantGraph / focus / path changes -------
   useLayoutEffect(() => {
     const result = store.syncFromGraph(graph, {
       activePathNodeIds,
       centralNodeId,
       layoutMode,
+      seedNodeIds,
+      seedVersion,
       selectedEdgeId,
       selectedNodeId,
     });
@@ -597,7 +642,18 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     if (result.structureChanged) {
       bump();
     }
-  }, [activePathNodeIds, bump, centralNodeId, graph, layoutMode, selectedEdgeId, selectedNodeId, store]);
+  }, [
+    activePathNodeIds,
+    bump,
+    centralNodeId,
+    graph,
+    layoutMode,
+    seedNodeIds,
+    seedVersion,
+    selectedEdgeId,
+    selectedNodeId,
+    store,
+  ]);
 
   const visible = useMemo(() => {
     const nodes = [...store.nodes.values()];
@@ -617,6 +673,22 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     [activePathNodeIds, layoutMode, selectedNodeId, store, version],
   );
 
+  // Stable signature so clicking/dragging/pinning inside Causal Flow or Path never retriggers re-fit (M1)
+  const highlightSig = useMemo(() => {
+    if (!highlight) {
+      return '';
+    }
+    const nKeys = [...highlight.nodes].sort().join(',');
+    const eKeys = [...highlight.edges].sort().join(',');
+    const sKeys = highlight.steps
+      ? [...highlight.steps.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([k, v]) => `${k}:${v}`)
+          .join(',')
+      : '';
+    return `${nKeys}|${eKeys}|${sKeys}`;
+  }, [highlight]);
+
   // ---- Push visible structure & causal forces into simulation before paint ------------------
   useLayoutEffect(() => {
     const sim = simRef.current;
@@ -630,6 +702,9 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       degree.set(edge.a, (degree.get(edge.a) ?? 0) + 1);
       degree.set(edge.b, (degree.get(edge.b) ?? 0) + 1);
     }
+
+    const highlightChanged = highlightSig !== lastHighlightSigRef.current;
+    lastHighlightSigRef.current = highlightSig;
 
     const colTargets = highlight?.columnTargets;
     sim.force(
@@ -679,7 +754,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     if (pendingResetFitRef.current || (beforeKeys.size <= 1 && visible.nodes.length > 0)) {
       pendingResetFitRef.current = false;
       settle(colTargets ? highlight?.nodes : undefined);
-    } else if (colTargets && colTargets.size > 0) {
+    } else if (highlightChanged && colTargets && colTargets.size > 0) {
       sim.alpha(Math.max(sim.alpha(), 0.36)).restart();
       window.clearTimeout(fitTimerRef.current);
       fitTimerRef.current = window.setTimeout(() => {
@@ -691,14 +766,14 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       sim
         .alpha(Math.max(sim.alpha(), added > 0 ? Math.min(0.48, 0.2 + added / 180) : 0.14))
         .restart();
-      if (added > 0) {
+      if (added > 0 && !colTargets) {
         fitIfOverflowing();
       }
     }
 
     applyPositions();
     applyHitAreas(viewRef.current.k, true);
-  }, [applyHitAreas, applyPositions, fit, fitIfOverflowing, highlight, settle, visible]);
+  }, [applyHitAreas, applyPositions, fit, fitIfOverflowing, highlight, highlightSig, settle, visible]);
 
   // ---- Zero-snap ResizeObserver + cursor-centered wheel zoom + iOS gesture guard -----------
   useLayoutEffect(() => {
@@ -767,7 +842,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     }
     autoExpandedFocusRef.current.add(activeFocusKey);
     cbRef.current.onExpandNode?.(activeFocusKey);
-  }, [activeFocusKey]);
+  }, [activeFocusKey, resetVersion]);
 
   // ---- Report on-canvas counts so HUD reflects exact visible objects & deferred batches -----
   useEffect(() => {
@@ -896,6 +971,11 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   const handleRevealAggregate = useCallback(
     (aggKey: string) => {
       const res = store.revealAggregate(aggKey, cbRef.current.graph);
+      if (res.capped) {
+        cbRef.current.onCanvasNotice?.(
+          `Canvas limit of ${NODE_LIMIT} objects reached — prune nodes or reset to make room.`,
+        );
+      }
       if (res.added > 0 || res.deferred >= 0) {
         bump();
       }
@@ -1129,22 +1209,22 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     }
 
     nodeEls.current.get(drag.key)?.focus({ preventScroll: true });
+    // M5: Never debounce aggregate pill clicks — every click reveals a batch immediately!
+    if (node.type === 'aggregate') {
+      lastClickRef.current = { key: '', t: 0 };
+      handleRevealAggregate(node.key);
+      return;
+    }
+
     const now = performance.now();
     const last = lastClickRef.current;
     if (last.key === drag.key && now - last.t < (drag.touch ? 480 : 550)) {
       lastClickRef.current = { key: '', t: 0 };
-      if (node.type === 'object') {
-        handleExpand(node.key);
-      }
+      handleExpand(node.key);
       return;
     }
     lastClickRef.current = { key: drag.key, t: now };
-
-    if (node.type === 'aggregate') {
-      handleRevealAggregate(node.key);
-    } else {
-      c.onSelectNode(node.key);
-    }
+    c.onSelectNode(node.key, { openInspector: true });
   };
 
   const onDoubleClick = (event: MouseEvent<SVGSVGElement>) => {
@@ -1232,7 +1312,8 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       const nextNode = store.nodes.get(nextKey);
       nodeEls.current.get(nextKey)?.focus({ preventScroll: true });
       if (nextNode?.type === 'object') {
-        cbRef.current.onSelectNode(nextNode.key, { openInspector: false });
+        // M2: Pass no openInspector override so keyboard cycling preserves current inspector state
+        cbRef.current.onSelectNode(nextNode.key);
       }
     },
     [store],
@@ -1262,7 +1343,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
         } else if (focusedNode.key === c.selectedNodeId && event.key === 'Enter') {
           c.onOpenInspector?.();
         } else {
-          c.onSelectNode(focusedNode.key);
+          c.onSelectNode(focusedNode.key, { openInspector: true });
         }
         return;
       }
@@ -1341,6 +1422,12 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       : null;
   const labelAttachedEdges = Boolean(selectedHood && selectedHood.size - 1 <= EDGE_LABEL_MAX);
   const focusKey = store.focusKey;
+  // M8: Roving tabindex — exactly one active node is tabbable so Tab escapes cleanly even at 400 nodes
+  const rovingTabKey =
+    (selectedNodeId && visible.keys.has(selectedNodeId) ? selectedNodeId : null) ??
+    (focusKey && visible.keys.has(focusKey) ? focusKey : null) ??
+    visible.nodes[0]?.key ??
+    null;
 
   const hoverCopy = useMemo(
     () => (hoverTarget ? describeHover(hoverTarget, graph) : undefined),
@@ -1512,7 +1599,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
                     className={`${baseCls}${node.isExclude ? ' gr-node-agg-exclude' : ''}`}
                     data-node={node.key}
                     data-node-kind="aggregate"
-                    tabIndex={0}
+                    tabIndex={node.key === rovingTabKey ? 0 : -1}
                     role="button"
                     aria-label={`${text} deferred. Activate to reveal the next batch.`}
                     style={{ color: node.isExclude ? '#f43f5e' : meta.color }}
@@ -1570,7 +1657,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
                   className={nodeCls}
                   data-node={node.key}
                   data-node-type={obj.type}
-                  tabIndex={0}
+                  tabIndex={node.key === rovingTabKey ? 0 : -1}
                   role="button"
                   aria-pressed={isSelected}
                   aria-label={`${stepNo != null ? `Step ${stepNo}: ` : ''}${meta.singular} ${obj.label}${annotation.stateLabel ? `, ${annotation.stateLabel}` : ''}${annotation.badgeLabel ? `, ${annotation.badgeLabel}` : ''}${isFocus ? ', focus' : ''}${node.pinned ? ', pinned' : ''}`}

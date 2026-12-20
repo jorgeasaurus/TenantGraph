@@ -1,12 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { classifyConditionalAccess } from '../../graph/signInLogs';
 import type { SignInEvent } from '../../models/signInLog';
+import { isTextEntryTarget } from './omniboxItems';
 import {
+  createExpansionDeduplicator,
   createSearchRequestGate,
   initialWorkspaceState,
   workspaceReducer,
 } from './useTenantGraphWorkspace';
-import { selectWorkspaceDerived } from './workspaceSelectors';
+import {
+  selectWorkspaceDerived,
+  selectWorkspaceGraphDerived,
+  selectWorkspaceSearchResults,
+} from './workspaceSelectors';
 
 describe('workspace canvas-first defaults and reset', () => {
   it('starts canvas-first with drawers closed and restores overview defaults on reset', () => {
@@ -41,13 +47,12 @@ describe('workspace canvas-first defaults and reset', () => {
 
     state = workspaceReducer(state, { type: 'setSearchTerm', searchTerm: 'portal' });
     state = workspaceReducer(state, { type: 'searchLoaded', result: searchResult });
-    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'device:one' });
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'device:one', openInspector: true });
     state = workspaceReducer(state, { type: 'selectEdge', edgeId: 'user-device' });
     state = workspaceReducer(state, { type: 'setDepth', depth: 3 });
     state = workspaceReducer(state, { type: 'setFocusDepth', focusDepth: 2 });
     state = workspaceReducer(state, { type: 'toggleType', nodeType: 'user' });
     state = workspaceReducer(state, { type: 'toggleRelationship', relationshipType: 'blockedBy' });
-    state = workspaceReducer(state, { type: 'showMoreGraph', total: 360 });
     state = workspaceReducer(state, { type: 'showMoreResults', total: 60 });
 
     expect(state.selectedNodeId).toBe('device:one');
@@ -69,7 +74,6 @@ describe('workspace canvas-first defaults and reset', () => {
     expect(state.centralNodeId).toBeUndefined();
     expect(state.selectedEdgeId).toBeUndefined();
     expect(state.inspectorOpen).toBe(false);
-    expect(state.graphObjectLimit).toBe(180);
     expect(state.resultLimit).toBe(30);
     expect(state.warnings).toEqual([]);
     expect(state.permissionError).toBeUndefined();
@@ -230,7 +234,7 @@ describe('workspace anchor & layout mode stability', () => {
     state = workspaceReducer(state, { type: 'centerOnNode', nodeId: 'device:one' });
     expect(state.centralNodeId).toBe('device:one');
 
-    state = workspaceReducer(state, { type: 'setLayoutMode', layoutMode: 'causalFlow' });
+    state = workspaceReducer(state, { type: 'setViewMode', mode: 'flow' });
     expect(state.layoutMode).toBe('causalFlow');
   });
 });
@@ -282,6 +286,141 @@ describe('workspace search isolation, request gating, and selection guards (C1, 
     const derived = selectWorkspaceDerived(initial);
     expect('investigationSummary' in derived).toBe(false);
     expect('investigationSummaryJson' in derived).toBe(false);
+  });
+});
+
+describe('Claude Fable re-review fixes (H1, H2, M2, M9, M12)', () => {
+  it('H1: shortcut guard blocks text-entry targets only and allows buttons / SVG nodes', () => {
+    expect(isTextEntryTarget({ tagName: 'INPUT' })).toBe(true);
+    expect(isTextEntryTarget({ tagName: 'TEXTAREA' })).toBe(true);
+    expect(isTextEntryTarget({ tagName: 'SELECT' })).toBe(true);
+    expect(isTextEntryTarget({ tagName: 'DIV', isContentEditable: true })).toBe(true);
+    expect(isTextEntryTarget({ tagName: 'BUTTON' })).toBe(false);
+    expect(isTextEntryTarget({ tagName: 'g' })).toBe(false);
+    expect(isTextEntryTarget(null)).toBe(false);
+  });
+
+  it('H2: quick lenses and focus-excluding filters compute seedNodeIds and bump seedVersion', () => {
+    const overview = {
+      graph: {
+        nodes: [
+          { id: 'user:mark', type: 'user' as const, label: 'Mark Scout' },
+          { id: 'device:bad', type: 'device' as const, label: 'BAD-IPHONE', metadata: { compliance: 'noncompliant' } },
+          { id: 'group:all-users', type: 'group' as const, label: 'All users', metadata: { virtual: true } },
+          { id: 'app:kier', type: 'app' as const, label: 'Kier Keeper' },
+          { id: 'compliancePolicy:comp-1', type: 'compliancePolicy' as const, label: 'iOS Compliance' },
+        ],
+        edges: [
+          { id: 'e1', source: 'user:mark', target: 'device:bad', type: 'primaryUser' as const },
+          { id: 'e2', source: 'app:kier', target: 'group:all-users', type: 'target' as const },
+        ],
+      },
+      warnings: [],
+    };
+    let state = workspaceReducer(initialWorkspaceState(), { type: 'overviewLoaded', result: overview });
+    expect(state.centralNodeId).toBe('user:mark');
+    expect(state.seedVersion).toBe(0);
+
+    // Broad Targets lens seeds All users & Kier Keeper and focuses top match
+    state = workspaceReducer(state, { type: 'applyQuickLens', lens: 'broadTargets' });
+    expect(state.seedVersion).toBe(1);
+    expect(state.seedNodeIds?.[0]).toBe('group:all-users');
+    expect(state.centralNodeId).toBe('group:all-users');
+
+    // Noncompliant lens seeds noncompliant device first
+    state = workspaceReducer(state, { type: 'applyQuickLens', lens: 'noncompliant' });
+    expect(state.seedVersion).toBe(2);
+    expect(state.seedNodeIds?.[0]).toBe('device:bad');
+    expect(state.centralNodeId).toBe('device:bad');
+
+    // Toggling off the current focus node's type reseeds cleanly
+    state = workspaceReducer(state, { type: 'toggleType', nodeType: 'device' });
+    expect(state.seedVersion).toBe(3);
+    expect(state.centralNodeId).not.toBe('device:bad');
+    expect(state.seedNodeIds?.length).toBeGreaterThan(0);
+  });
+
+  it('M2: selectNode preserves inspectorOpen when openInspector is undefined', () => {
+    const overview = {
+      graph: {
+        nodes: [
+          { id: 'user:me', type: 'user' as const, label: 'Mark Scout' },
+          { id: 'device:one', type: 'device' as const, label: 'MDR-WIN-01' },
+        ],
+        edges: [],
+      },
+      warnings: [],
+    };
+    let state = workspaceReducer(initialWorkspaceState(), { type: 'overviewLoaded', result: overview });
+    expect(state.inspectorOpen).toBe(false);
+
+    // Selecting with openInspector omitted keeps inspector closed
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'device:one' });
+    expect(state.inspectorOpen).toBe(false);
+
+    // Opening inspector explicitly, then selecting with openInspector omitted keeps it open
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'user:me', openInspector: true });
+    expect(state.inspectorOpen).toBe(true);
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'device:one' });
+    expect(state.inspectorOpen).toBe(true);
+
+    // Explicit false closes inspector
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'user:me', openInspector: false });
+    expect(state.inspectorOpen).toBe(false);
+  });
+
+  it('M9: expansion deduplicator coalesces concurrent expand calls for the same node & depth', async () => {
+    const deduper = createExpansionDeduplicator();
+    let resolveTask!: () => void;
+    const task = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveTask = resolve;
+        }),
+    );
+
+    const p1 = deduper.run('user:mark', 1, task);
+    const p2 = deduper.run('user:mark', 1, task);
+    expect(p1).toBe(p2);
+    expect(task).toHaveBeenCalledTimes(1);
+
+    resolveTask();
+    await p1;
+
+    // After completion, a subsequent call runs again cleanly
+    await deduper.run('user:mark', 1, () => Promise.resolve());
+    expect(task).toHaveBeenCalledTimes(1);
+  });
+
+  it('M12: split graph selector stays independent of searchTerm changes while search selector updates', () => {
+    const overview = {
+      graph: {
+        nodes: [
+          { id: 'user:mark', type: 'user' as const, label: 'Mark Scout' },
+          { id: 'app:kier', type: 'app' as const, label: 'Kier Keeper' },
+        ],
+        edges: [],
+      },
+      warnings: [],
+    };
+    const baseState = workspaceReducer(initialWorkspaceState(), { type: 'overviewLoaded', result: overview });
+    const typedState = workspaceReducer(baseState, { type: 'setSearchTerm', searchTerm: 'kier' });
+
+    // Graph inputs are completely unchanged by setSearchTerm
+    expect(typedState.graph).toBe(baseState.graph);
+    expect(typedState.typeFilter).toBe(baseState.typeFilter);
+    expect(typedState.relationshipFilter).toBe(baseState.relationshipFilter);
+    expect(typedState.selectedNodeId).toBe(baseState.selectedNodeId);
+
+    const graphDerived = selectWorkspaceGraphDerived(baseState);
+    const matches = selectWorkspaceSearchResults(
+      typedState.graph,
+      typedState.searchTerm,
+      typedState.remoteResults,
+      graphDerived.visibleTypes,
+      graphDerived.selectedNode,
+    );
+    expect(matches.map((node) => node.id)).toEqual(['app:kier']);
   });
 });
 

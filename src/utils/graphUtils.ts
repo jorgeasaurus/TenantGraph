@@ -132,23 +132,23 @@ function mergeEdge(existing: TenantEdge | undefined, incoming: TenantEdge): Tena
   const incomingMeta = incoming.metadata ?? {};
   const mergedMeta = mergeDefinedMetadata(existingMeta, incomingMeta);
 
-  const hasExcludeTarget =
-    existingMeta.targetMode === 'exclude' || incomingMeta.targetMode === 'exclude';
-  if (hasExcludeTarget) {
-    mergedMeta.targetMode = 'exclude';
+  const effectiveTargetMode =
+    incomingMeta.targetMode !== undefined ? incomingMeta.targetMode : existingMeta.targetMode;
+  if (effectiveTargetMode !== undefined) {
+    mergedMeta.targetMode = effectiveTargetMode;
   }
 
-  const hasExcludeFilter =
-    existingMeta.filterMode === 'exclude' || incomingMeta.filterMode === 'exclude';
-  if (hasExcludeFilter) {
-    mergedMeta.filterMode = 'exclude';
-  } else if (incomingMeta.filterMode === undefined && existingMeta.filterMode !== undefined) {
-    mergedMeta.filterMode = existingMeta.filterMode;
+  const effectiveFilterMode =
+    incomingMeta.filterMode !== undefined ? incomingMeta.filterMode : existingMeta.filterMode;
+  if (effectiveFilterMode !== undefined) {
+    mergedMeta.filterMode = effectiveFilterMode;
   }
 
-  const label = hasExcludeTarget
-    ? (existingMeta.targetMode === 'exclude' && existing.label) || incoming.label || 'Excludes'
-    : incoming.label ?? existing.label;
+  const label =
+    incoming.label ??
+    (effectiveTargetMode === 'exclude' && existingMeta.targetMode === 'exclude'
+      ? existing.label || 'Excludes'
+      : existing.label);
 
   return {
     ...existing,

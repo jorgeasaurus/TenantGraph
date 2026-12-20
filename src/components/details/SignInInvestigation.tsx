@@ -9,11 +9,12 @@ import type {
 } from '../../models/signInLog';
 import type { TenantNode } from '../../models/tenantGraph';
 import { metadataText } from '../../utils/graphUtils';
-import { useSignInInvestigation } from './useSignInInvestigation';
+import { useSignInInvestigation, type SignInInvestigationHandle } from './useSignInInvestigation';
 
 type SignInInvestigationProps = {
   autoLoad?: boolean;
   client: GraphClient;
+  investigation?: SignInInvestigationHandle;
   node?: TenantNode;
   onProjectEvent: (event: SignInEvent, policyFilter: ConditionalAccessPolicyGraphFilter) => void;
 };
@@ -21,10 +22,61 @@ type SignInInvestigationProps = {
 export function SignInInvestigation({
   autoLoad = true,
   client,
+  investigation,
   node,
   onProjectEvent,
 }: SignInInvestigationProps) {
-  const { actions, selectedEvent, state, subject, summary, supported } = useSignInInvestigation(client, node, { autoLoad });
+  if (investigation) {
+    return (
+      <SignInInvestigationView
+        investigation={investigation}
+        node={node}
+        onProjectEvent={onProjectEvent}
+      />
+    );
+  }
+
+  return (
+    <StandaloneSignInInvestigation
+      autoLoad={autoLoad}
+      client={client}
+      node={node}
+      onProjectEvent={onProjectEvent}
+    />
+  );
+}
+
+function StandaloneSignInInvestigation({
+  autoLoad,
+  client,
+  node,
+  onProjectEvent,
+}: {
+  autoLoad: boolean;
+  client: GraphClient;
+  node?: TenantNode;
+  onProjectEvent: (event: SignInEvent, policyFilter: ConditionalAccessPolicyGraphFilter) => void;
+}) {
+  const investigation = useSignInInvestigation(client, node, { autoLoad });
+  return (
+    <SignInInvestigationView
+      investigation={investigation}
+      node={node}
+      onProjectEvent={onProjectEvent}
+    />
+  );
+}
+
+function SignInInvestigationView({
+  investigation,
+  node,
+  onProjectEvent,
+}: {
+  investigation: SignInInvestigationHandle;
+  node?: TenantNode;
+  onProjectEvent: (event: SignInEvent, policyFilter: ConditionalAccessPolicyGraphFilter) => void;
+}) {
+  const { actions, selectedEvent, state, subject, summary, supported } = investigation;
 
   if (!supported) {
     return (

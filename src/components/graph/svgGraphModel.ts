@@ -113,6 +113,8 @@ export type SyncOptions = {
   activePathNodeIds?: readonly string[];
   centralNodeId?: string;
   layoutMode?: GraphLayoutMode;
+  seedNodeIds?: readonly string[];
+  seedVersion?: number;
   selectedEdgeId?: string;
   selectedNodeId?: string;
 };
@@ -251,6 +253,9 @@ export class SvgGraphStore {
   edges = new Map<string, SvgGEdge>();
   focusKey: string | null = null;
   prunedKeys = new Set<string>();
+  private knownSignInIds = new Set<string>();
+  private lastActivePathSig = '';
+  private lastSeedVersion = -1;
   private rngState = 1337;
 
   private nextRandom(): number {
@@ -263,6 +268,8 @@ export class SvgGraphStore {
     this.nodes.clear();
     this.edges.clear();
     this.prunedKeys.clear();
+    this.knownSignInIds.clear();
+    this.lastActivePathSig = '';
     const obj = this.makeObj(focusNode, 0, 0);
     this.nodes.set(obj.key, obj);
     this.focusKey = obj.key;
@@ -272,6 +279,8 @@ export class SvgGraphStore {
     this.nodes.clear();
     this.edges.clear();
     this.prunedKeys.clear();
+    this.knownSignInIds.clear();
+    this.lastActivePathSig = '';
     this.focusKey = null;
   }
 
@@ -430,12 +439,27 @@ export class SvgGraphStore {
   }
 
   /** Connect any real edges in `graph` whose endpoints are both currently on the canvas. */
-  private connectPresentEdges(graph: TenantGraph): void {
+  private connectPresentEdges(graph: TenantGraph): boolean {
+    let changed = false;
     for (const edge of graph.edges) {
       if (this.nodes.has(edge.source) && this.nodes.has(edge.target)) {
-        this.addRealEdge(edge);
+        const existing = this.edges.get(edge.id);
+        const nextSemantic = edgeSemanticKey(edge);
+        const nextLabel = edgeDisplayLabel(edge);
+        if (
+          !existing ||
+          existing.semanticKey !== nextSemantic ||
+          existing.label !== nextLabel ||
+          existing.edge !== edge
+        ) {
+          this.addRealEdge(edge);
+          if (!existing || existing.semanticKey !== nextSemantic || existing.label !== nextLabel) {
+            changed = true;
+          }
+        }
       }
     }
+    return changed;
   }
 
   /**
@@ -648,6 +672,51 @@ export class SvgGraphStore {
   }
 
   /**
+   * Seed the canvas around a prioritized list of matching nodes (used for quick lenses,
+   * type-filtered views, or when the previous focus node is filtered out).
+   */
+  private seedFromNodeIds(graph: TenantGraph, nodeById: Map<string, TenantNode>, seedIds: string[]): number {
+    const uniqueNodes: TenantNode[] = [];
+    const seen = new Set<string>();
+    for (const id of seedIds) {
+      if (seen.has(id)) continue;
+      const node = nodeById.get(id);
+      if (node) {
+        seen.add(id);
+        uniqueNodes.push(node);
+      }
+    }
+    if (uniqueNodes.length === 0) {
+      return 0;
+    }
+
+    const focusNode = uniqueNodes[0];
+    this.reset(focusNode);
+    let added = 1;
+
+    // Seed up to BATCH matching lens/filter nodes radially around focus
+    const extras = uniqueNodes.slice(1, BATCH);
+    const seedPos = this.seeder(focusNode.id, extras.length);
+    for (const node of extras) {
+      if (this.objectCount() >= NODE_LIMIT) {
+        break;
+      }
+      if (!this.nodes.has(node.id)) {
+        const pos = seedPos();
+        this.nodes.set(node.id, this.makeObj(node, pos.x, pos.y));
+        added += 1;
+      }
+    }
+
+    // Also expand focus node's immediate neighbors so lens matches show their causal edges
+    const expandRes = this.expandObjectNode(focusNode.id, graph, { ignorePruned: true });
+    added += expandRes.added;
+    this.connectPresentEdges(graph);
+    this.reconcileAggregates(graph);
+    return added;
+  }
+
+  /**
    * Synchronize the focus-first progressive store with the latest `TenantGraph` and focus/path/selection props.
    * Returns `{ structureChanged, resetPerformed, addedCount }`.
    */
@@ -664,9 +733,21 @@ export class SvgGraphStore {
     const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
     const edgeById = new Map(graph.edges.map((edge) => [edge.id, edge]));
 
+    const explicitSeedTriggered =
+      options.seedVersion !== undefined &&
+      options.seedVersion !== this.lastSeedVersion &&
+      Boolean(options.seedNodeIds && options.seedNodeIds.length > 0);
+    if (options.seedVersion !== undefined) {
+      this.lastSeedVersion = options.seedVersion;
+    }
+
+    const validSeedIds = (options.seedNodeIds ?? []).filter((id) => nodeById.has(id));
+
     const desiredFocusKey =
+      (explicitSeedTriggered && validSeedIds[0] ? validSeedIds[0] : null) ??
       (options.centralNodeId && nodeById.has(options.centralNodeId) ? options.centralNodeId : null) ??
       (this.focusKey && nodeById.has(this.focusKey) ? this.focusKey : null) ??
+      (validSeedIds[0] ?? null) ??
       (options.selectedNodeId && nodeById.has(options.selectedNodeId) ? options.selectedNodeId : null) ??
       graph.nodes[0].id;
 
@@ -674,12 +755,28 @@ export class SvgGraphStore {
     let structureChanged = false;
     let addedCount = 0;
 
-    // 1. Focus changed or store is empty -> focus-first reset + expand focus immediate neighbors
-    if (!this.focusKey || this.focusKey !== desiredFocusKey || !this.nodes.has(desiredFocusKey)) {
-      const focusNode = nodeById.get(desiredFocusKey)!;
-      this.reset(focusNode);
-      const res = this.expandObjectNode(focusNode.id, graph, { ignorePruned: true });
-      addedCount += 1 + res.added;
+    // 1. Explicit lens/filter seed OR focus changed/filtered out -> focus-first reset
+    if (explicitSeedTriggered && validSeedIds.length > 0) {
+      addedCount += this.seedFromNodeIds(graph, nodeById, validSeedIds);
+      resetPerformed = true;
+      structureChanged = true;
+    } else if (!this.focusKey || this.focusKey !== desiredFocusKey || !this.nodes.has(desiredFocusKey)) {
+      const focusMissingFromGraph = Boolean(
+        options.centralNodeId && !nodeById.has(options.centralNodeId),
+      );
+      if (focusMissingFromGraph && validSeedIds.length > 0) {
+        addedCount += this.seedFromNodeIds(graph, nodeById, validSeedIds);
+      } else {
+        const focusNode = nodeById.get(desiredFocusKey)!;
+        this.reset(focusNode);
+        const res = this.expandObjectNode(focusNode.id, graph, { ignorePruned: true });
+        addedCount += 1 + res.added;
+        // If a type filter yields disconnected objects (0 edges on focus), seed up to BATCH matching objects
+        if (this.objectCount() === 1 && graph.nodes.length > 1) {
+          const fallbackIds = [focusNode.id, ...graph.nodes.map((n) => n.id).filter((id) => id !== focusNode.id)];
+          addedCount = this.seedFromNodeIds(graph, nodeById, fallbackIds);
+        }
+      }
       resetPerformed = true;
       structureChanged = true;
     } else {
@@ -691,6 +788,9 @@ export class SvgGraphStore {
             this.removeNodeInternal(key);
             structureChanged = true;
           } else {
+            if (gNode.node.label !== fresh.label || gNode.node.type !== fresh.type) {
+              structureChanged = true;
+            }
             gNode.node = fresh;
             gNode.nodeType = fresh.type;
           }
@@ -733,10 +833,11 @@ export class SvgGraphStore {
       }
     }
 
-    // 3. Ensure active path nodes are on canvas
-    if (options.activePathNodeIds && options.activePathNodeIds.length > 0) {
+    // 3. Ensure active path nodes are on canvas ONLY when a new path is activated (respects pruning afterwards!)
+    const pathSig = (options.activePathNodeIds ?? []).join('|');
+    if (pathSig && pathSig !== this.lastActivePathSig) {
       let prevKey: string | null = null;
-      for (const id of options.activePathNodeIds) {
+      for (const id of options.activePathNodeIds ?? []) {
         const node = nodeById.get(id);
         if (node) {
           if (this.ensureNode(node, graph, prevKey)) {
@@ -747,10 +848,20 @@ export class SvgGraphStore {
         }
       }
     }
+    this.lastActivePathSig = pathSig;
 
-    // 4. Ensure any projected sign-in event subgraph is on canvas (crucial for CA investigation & Causal Flow!)
+    // 4. Ensure NEWLY projected sign-in event subgraphs are on canvas, while respecting subsequent pruning (M7)
+    const currentSignInIds = new Set<string>();
     for (const node of graph.nodes) {
       if (node.type !== 'signInEvent') {
+        continue;
+      }
+      currentSignInIds.add(node.id);
+      const isNewProjection = !this.knownSignInIds.has(node.id);
+      const explicitlySelected = options.selectedNodeId === node.id;
+      this.knownSignInIds.add(node.id);
+
+      if (!isNewProjection && !explicitlySelected) {
         continue;
       }
       if (this.ensureNode(node, graph)) {
@@ -762,6 +873,11 @@ export class SvgGraphStore {
       if (res.added > 0 || this.nodes.size !== prevNodes) {
         addedCount += res.added;
         structureChanged = true;
+      }
+    }
+    for (const id of [...this.knownSignInIds]) {
+      if (!currentSignInIds.has(id)) {
+        this.knownSignInIds.delete(id);
       }
     }
 
@@ -801,9 +917,9 @@ export class SvgGraphStore {
     }
 
     const beforeEdges = this.edges.size;
-    this.connectPresentEdges(graph);
+    const edgesRefreshed = this.connectPresentEdges(graph);
     this.reconcileAggregates(graph);
-    if (this.edges.size !== beforeEdges) {
+    if (edgesRefreshed || this.edges.size !== beforeEdges) {
       structureChanged = true;
     }
 

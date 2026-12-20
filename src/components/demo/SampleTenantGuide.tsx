@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
-import { sampleGuideSteps } from './sampleGuideSteps';
+import { sampleGuideSteps, type SampleGuideStep } from './sampleGuideSteps';
 
 type TargetRect = {
   height: number;
@@ -12,32 +12,43 @@ type TargetRect = {
 type SampleTenantGuideProps = {
   open: boolean;
   onClose: () => void;
+  onStepChange?: (stepId: SampleGuideStep['id']) => void;
 };
 
 const guideFocusableSelector =
   'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
+export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantGuideProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<TargetRect>();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | SVGElement | null>(null);
   const handleClose = useEffectEvent(onClose);
+  const notifyStepChange = useEffectEvent((stepId: SampleGuideStep['id']) => {
+    onStepChange?.(stepId);
+  });
   const step = sampleGuideSteps[stepIndex];
 
   useEffect(() => {
     if (!open) {
-      if (previousFocusRef.current?.isConnected) {
+      if (previousFocusRef.current?.isConnected && typeof previousFocusRef.current.focus === 'function') {
         previousFocusRef.current.focus();
       }
       previousFocusRef.current = null;
       return undefined;
     }
 
+    const active = document.activeElement;
     previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      (active instanceof HTMLElement || active instanceof SVGElement) &&
+      typeof active.focus === 'function'
+        ? active
+        : null;
     setStepIndex(0);
+    if (sampleGuideSteps[0]) {
+      notifyStepChange(sampleGuideSteps[0].id);
+    }
     const frame = window.requestAnimationFrame(() => {
       closeButtonRef.current?.focus();
     });
@@ -61,14 +72,23 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
       return undefined;
     }
 
-    const updateTarget = () => {
+    const measureTarget = (scrollIntoViewIfNeeded: boolean) => {
       const target = document.querySelector<HTMLElement>(step.target!);
       if (!target) {
         setTargetRect(undefined);
         return;
       }
 
+      if (scrollIntoViewIfNeeded && typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: step.scrollBlock ?? 'center', behavior: 'instant' as ScrollBehavior });
+      }
+
       const rect = target.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setTargetRect(undefined);
+        return;
+      }
+
       const inset = 6;
       const left = Math.max(inset, rect.left - inset);
       const top = Math.max(inset, rect.top - inset);
@@ -83,13 +103,24 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
       });
     };
 
-    updateTarget();
-    window.addEventListener('resize', updateTarget);
-    window.addEventListener('scroll', updateTarget, true);
+    measureTarget(true);
+    // Re-measure after parent opens drawers/tabs triggered by onStepChange
+    const frame1 = window.requestAnimationFrame(() => {
+      measureTarget(true);
+    });
+    const frame2 = window.setTimeout(() => {
+      measureTarget(false);
+    }, 80);
+
+    const onViewportChange = () => measureTarget(false);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, true);
 
     return () => {
-      window.removeEventListener('resize', updateTarget);
-      window.removeEventListener('scroll', updateTarget, true);
+      window.cancelAnimationFrame(frame1);
+      window.clearTimeout(frame2);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange, true);
     };
   }, [open, step]);
 
@@ -160,7 +191,13 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
         <div className="sample-guide-actions">
           <button
             type="button"
-            onClick={() => setStepIndex((current) => Math.max(0, current - 1))}
+            onClick={() => {
+              const nextIndex = Math.max(0, stepIndex - 1);
+              setStepIndex(nextIndex);
+              if (sampleGuideSteps[nextIndex]) {
+                onStepChange?.(sampleGuideSteps[nextIndex].id);
+              }
+            }}
             disabled={stepIndex === 0}
           >
             <ArrowLeft size={14} aria-hidden="true" />
@@ -169,7 +206,17 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
           <button
             className="primary-action"
             type="button"
-            onClick={() => (lastStep ? onClose() : setStepIndex((current) => current + 1))}
+            onClick={() => {
+              if (lastStep) {
+                onClose();
+                return;
+              }
+              const nextIndex = stepIndex + 1;
+              setStepIndex(nextIndex);
+              if (sampleGuideSteps[nextIndex]) {
+                onStepChange?.(sampleGuideSteps[nextIndex].id);
+              }
+            }}
           >
             {lastStep ? 'Finish' : 'Next'}
             {!lastStep && <ArrowRight size={14} aria-hidden="true" />}

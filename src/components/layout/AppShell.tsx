@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Info } from 'lucide-react';
 import type { GraphClient } from '../../graph/client';
+import { signInLogSubject } from '../../graph/signInLogs';
+import type { TenantNode } from '../../models/tenantGraph';
 import { investigationSummaryJson, investigationSummaryText } from '../../utils/adminInsights';
 import { commandShortcutLabel } from '../../utils/platformShortcut';
 import { QuickStartBar, type QuickStartScenarioId } from '../demo/QuickStartBar';
 import { SampleTenantGuide } from '../demo/SampleTenantGuide';
+import type { SampleGuideStep } from '../demo/sampleGuideSteps';
 import { InspectorDrawer } from '../details/InspectorDrawer';
+import { useSignInInvestigation } from '../details/useSignInInvestigation';
 import { GraphOverlays } from '../graph/GraphOverlays';
 import {
   TenantGraphCanvas,
@@ -14,6 +18,7 @@ import {
 } from '../graph/TenantGraphCanvas';
 import { CommandOmnibox } from './CommandOmnibox';
 import { LeftDrawer } from './LeftDrawer';
+import { isTextEntryTarget } from './omniboxItems';
 import { Toolbar } from './Toolbar';
 import { useTenantGraphWorkspace } from './useTenantGraphWorkspace';
 import { useWorkspaceMotion } from './useWorkspaceMotion';
@@ -36,6 +41,10 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   const [sampleGuideOpen, setSampleGuideOpen] = useState(false);
   const [quickStartDismissed, setQuickStartDismissed] = useState(false);
   const [canvasStats, setCanvasStats] = useState<TenantGraphCanvasStats | null>(null);
+  const [resetVersion, setResetVersion] = useState(0);
+  const [isDesktopViewport, setIsDesktopViewport] = useState(
+    () => typeof window === 'undefined' || window.innerWidth > 980,
+  );
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const { actions, derived, state } = useTenantGraphWorkspace(client);
@@ -52,12 +61,26 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
     state.viewMode === 'flow' ? 'causalFlow' : state.layoutMode;
   const hasInspectorTarget = Boolean(derived.selectedNode || derived.selectedEdge);
   const effectiveInspectorOpen = state.inspectorOpen && hasInspectorTarget;
+  const signInInvestigation = useSignInInvestigation(
+    client,
+    derived.selectedEdge ? undefined : derived.selectedNode,
+    { autoLoad: effectiveInspectorOpen && state.inspectorTab === 'signins' },
+  );
   const shortcutHint = commandShortcutLabel();
   const shellRef = useWorkspaceMotion({
     inspectorOpen: effectiveInspectorOpen,
     loading: Boolean(state.loading || state.busyNodeId),
     selectedNodeId: state.selectedNodeId,
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const onResize = () => setIsDesktopViewport(window.innerWidth > 980);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     if (state.inspectorOpen && !hasInspectorTarget) {
@@ -194,11 +217,54 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
     [actions, state.graph.nodes],
   );
 
+  const triggerNodeExpand = useCallback(
+    (node: TenantNode) => {
+      if (canvasRef.current) {
+        canvasRef.current.expandNode(node.id);
+      } else {
+        void actions.expandNode(node);
+      }
+    },
+    [actions],
+  );
+
   const resetGraph = useCallback(() => {
+    setResetVersion((current) => current + 1);
     void actions.loadGraph().finally(() => {
       canvasRef.current?.resetView();
     });
   }, [actions]);
+
+  const handleGuideStepChange = useCallback(
+    (stepId: SampleGuideStep['id']) => {
+      if (stepId === 'filters' || stepId === 'relationships') {
+        if (state.leftDrawerTab !== 'filters') {
+          actions.toggleLeftDrawer('filters');
+        }
+        return;
+      }
+
+      if (stepId === 'details' || stepId === 'path' || stepId === 'signins') {
+        const targetTab =
+          stepId === 'details' ? 'overview' : stepId === 'path' ? 'path' : 'signins';
+        const currentSelected = derived.selectedNode;
+        const needsSignInSubject = stepId === 'signins' && !signInLogSubject(currentSelected);
+        if (!currentSelected || needsSignInSubject) {
+          const fallbackNode =
+            (stepId === 'signins'
+              ? state.graph.nodes.find((node) => node.type === 'user' && /mark/i.test(node.label)) ??
+                state.graph.nodes.find((node) => Boolean(signInLogSubject(node)))
+              : undefined) ?? state.graph.nodes[0];
+          if (fallbackNode) {
+            actions.selectNode(fallbackNode.id, { openInspector: true, tab: targetTab });
+            return;
+          }
+        }
+        actions.openInspector(targetTab);
+      }
+    },
+    [actions, derived.selectedNode, state.graph.nodes, state.leftDrawerTab],
+  );
 
   // Global keyboard shortcuts (Cmd/Ctrl+K, /, Esc layered dismiss, history, inspector tabs, copy evidence)
   useEffect(() => {
@@ -262,7 +328,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         state.omniboxOpen ||
         sampleGuideOpen ||
         hasOpenModalDialog() ||
-        isInteractiveElement(target)
+        isTextEntryTarget(target)
       ) {
         return;
       }
@@ -304,8 +370,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
       } else if (key === 'e' && derived.selectedNode) {
         event.preventDefault();
         actions.openInspector('overview');
-        canvasRef.current?.expandNode(derived.selectedNode.id);
-        void actions.expandNode(derived.selectedNode);
+        triggerNodeExpand(derived.selectedNode);
       } else if (key === 'p' && derived.selectedNode) {
         event.preventDefault();
         actions.openInspector('path');
@@ -335,6 +400,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
     state.leftDrawerTab,
     state.legendOpen,
     state.omniboxOpen,
+    triggerNodeExpand,
   ]);
 
   const inspectorExpansion = useMemo(() => {
@@ -419,8 +485,13 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             data-guide="graph-canvas"
             graph={derived.uncappedVisibleGraph}
             layoutMode={effectiveLayoutMode}
+            resetVersion={resetVersion}
+            rightInsetPx={effectiveInspectorOpen && isDesktopViewport ? 360 : 0}
+            seedNodeIds={state.seedNodeIds}
+            seedVersion={state.seedVersion}
             selectedEdgeId={state.selectedEdgeId}
             selectedNodeId={state.selectedNodeId}
+            onCanvasNotice={(message) => showToast(message, 'info')}
             onCanvasStatsChange={setCanvasStats}
             onClearSelection={actions.clearSelection}
             onExpandNode={(nodeId) => {
@@ -432,7 +503,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             onOpenInspector={() => actions.openInspector()}
             onSelectEdge={actions.selectEdge}
             onSelectNode={(nodeId, options) =>
-              actions.selectNode(nodeId, { openInspector: options?.openInspector ?? true })
+              actions.selectNode(nodeId, { openInspector: options?.openInspector })
             }
           />
           <GraphOverlays
@@ -518,17 +589,16 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             readableSummary={derived.selectedReadableSummary}
             selectedNode={derived.selectedNode}
             selectedPathTargetId={derived.resolvedPathTargetId}
+            signInInvestigation={signInInvestigation}
             onClearPath={actions.clearPath}
             onClose={actions.closeInspector}
             onCopyEvidence={copyEvidence}
             onCopyEvidenceJson={copyEvidenceJson}
             onCopyText={(value, label) => copyToClipboard(value, label)}
             onExpand={() => {
-              if (!derived.selectedNode) {
-                return;
+              if (derived.selectedNode) {
+                triggerNodeExpand(derived.selectedNode);
               }
-              canvasRef.current?.expandNode(derived.selectedNode.id);
-              void actions.expandNode(derived.selectedNode);
             }}
             onFocusPathStep={actions.focusPathStep}
             onPathTargetChange={actions.setPathTarget}
@@ -571,7 +641,13 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         onToggleZoneTypes={actions.toggleZoneTypes}
       />
 
-      {isSampleTenant && <SampleTenantGuide open={sampleGuideOpen} onClose={() => setSampleGuideOpen(false)} />}
+      {isSampleTenant && (
+        <SampleTenantGuide
+          open={sampleGuideOpen}
+          onClose={() => setSampleGuideOpen(false)}
+          onStepChange={handleGuideStepChange}
+        />
+      )}
 
       <div className="toast-region" role="status" aria-live="polite" aria-atomic="true">
         {toast && (
@@ -582,20 +658,6 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         )}
       </div>
     </div>
-  );
-}
-
-function isInteractiveElement(target: HTMLElement | null): boolean {
-  if (!target) {
-    return false;
-  }
-  if (target.isContentEditable) {
-    return true;
-  }
-  return Boolean(
-    target.closest(
-      'input, textarea, select, button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="switch"], [contenteditable=""], [contenteditable="true"]',
-    ),
   );
 }
 

@@ -4,7 +4,6 @@ import {
   filterNodesByVisibleTypes,
   filterTenantGraph,
   focusTenantGraph,
-  limitTenantGraph,
   nodeExpansionState,
   searchLocalNodes,
   summarizeNodeImpact,
@@ -21,7 +20,24 @@ import {
 } from '../../utils/readableGraph';
 import type { WorkspaceState } from './workspaceReducer';
 
-export function selectWorkspaceDerived(state: WorkspaceState) {
+export type WorkspaceGraphDerivedInput = Pick<
+  WorkspaceState,
+  | 'depth'
+  | 'expandedDepthByNode'
+  | 'focusDepth'
+  | 'focusHistory'
+  | 'focusHistoryIndex'
+  | 'focusedZoneId'
+  | 'graph'
+  | 'pathTargetId'
+  | 'pinnedPathSourceId'
+  | 'relationshipFilter'
+  | 'selectedEdgeId'
+  | 'selectedNodeId'
+  | 'typeFilter'
+>;
+
+export function selectWorkspaceGraphDerived(state: WorkspaceGraphDerivedInput) {
   const visibleTypes = enabledKeys(state.typeFilter);
   const visibleRelationships = enabledKeys(state.relationshipFilter);
   const uncappedVisibleGraph = focusTenantGraph(
@@ -29,8 +45,6 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
     state.selectedNodeId,
     state.focusDepth,
   );
-  const graphLimitResult = limitTenantGraph(uncappedVisibleGraph, state.graphObjectLimit, state.selectedNodeId);
-  const visibleGraph = graphLimitResult.graph;
   const selectedNode = state.graph.nodes.find((node) => node.id === state.selectedNodeId);
   const selectedEdge = uncappedVisibleGraph.edges.find((edge) => edge.id === state.selectedEdgeId);
   const pathSourceNode =
@@ -44,14 +58,6 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
     ? state.pathTargetId
     : readablePathTargetCandidates[0]?.id;
   const readablePath = explainReadablePath(uncappedVisibleGraph, pathSourceNode?.id, resolvedPathTargetId);
-  const localResults = searchLocalNodes(state.graph, state.searchTerm).filter((node) => visibleTypes.has(node.type));
-  const filteredRemoteResults = filterNodesByVisibleTypes(state.remoteResults, visibleTypes);
-  const searchResults = prioritizeSearchResults(
-    state.remoteResults.length > 0 ? filteredRemoteResults : localResults,
-    state.searchTerm,
-    selectedNode,
-    state.graph,
-  );
 
   const disabledTypeCount = tenantNodeTypes.filter((type) => !state.typeFilter[type]).length;
   const disabledRelationshipCount = tenantRelationshipTypes.filter((type) => !state.relationshipFilter[type]).length;
@@ -82,7 +88,6 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
     disabledRelationshipCount,
     disabledTypeCount,
     evidenceContext,
-    graphLimitResult,
     hygieneCounts: {
       critical: tenantHygiene.severityCounts.critical,
       info: tenantHygiene.severityCounts.info,
@@ -93,11 +98,10 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
       warning: tenantHygiene.severityCounts.warning,
     },
     pathSourceNode,
-    readableClusterSummaries: summarizeReadableClusters(visibleGraph),
+    readableClusterSummaries: summarizeReadableClusters(uncappedVisibleGraph),
     readablePath,
     readablePathTargetCandidates,
     resolvedPathTargetId,
-    searchResults,
     selectedEdge,
     selectedExpansion: nodeExpansionState(
       selectedNode,
@@ -109,9 +113,40 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
     selectedReadableSummary: summarizeReadableNode(state.graph, selectedNode),
     tenantHygiene,
     uncappedVisibleGraph,
-    visibleGraph,
     visibleRelationships,
     visibleTypes,
+  };
+}
+
+export function selectWorkspaceSearchResults(
+  graph: TenantGraph,
+  searchTerm: string,
+  remoteResults: TenantNode[],
+  visibleTypes: Set<string>,
+  selectedNode: TenantNode | undefined,
+): TenantNode[] {
+  const localResults = searchLocalNodes(graph, searchTerm).filter((node) => visibleTypes.has(node.type));
+  const filteredRemoteResults = filterNodesByVisibleTypes(remoteResults, visibleTypes);
+  return prioritizeSearchResults(
+    remoteResults.length > 0 ? filteredRemoteResults : localResults,
+    searchTerm,
+    selectedNode,
+    graph,
+  );
+}
+
+export function selectWorkspaceDerived(state: WorkspaceState) {
+  const graphDerived = selectWorkspaceGraphDerived(state);
+  const searchResults = selectWorkspaceSearchResults(
+    state.graph,
+    state.searchTerm,
+    state.remoteResults,
+    graphDerived.visibleTypes,
+    graphDerived.selectedNode,
+  );
+  return {
+    ...graphDerived,
+    searchResults,
   };
 }
 

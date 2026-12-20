@@ -122,8 +122,9 @@ describe('assignment adapter inclusion, exclusion, and filter-mode semantics', (
     expect(mergedGroup?.subtitle).toBe('Security group');
     expect(mergedGroup?.metadata).toMatchObject({ securityEnabled: true });
 
-    // Edge merge preserves exclusion targetMode and filterMode even if a later partial edge arrives
-    const mergedEdges = mergeTenantGraphs(
+    // Edge merge preserves exclusion metadata when an incoming partial edge omits metadata,
+    // and allows an explicit incoming targetMode: 'include' to update it cleanly
+    const preservedPartial = mergeTenantGraphs(
       {
         nodes: [],
         edges: [
@@ -145,15 +146,31 @@ describe('assignment adapter inclusion, exclusion, and filter-mode semantics', (
             source: 'a',
             target: 'g',
             type: 'target',
-            label: 'Target',
-            metadata: { targetMode: 'include' },
           },
         ],
       },
     );
-    expect(mergedEdges.edges[0]).toMatchObject({
+    expect(preservedPartial.edges[0]).toMatchObject({
       label: 'Excludes',
       metadata: { targetMode: 'exclude', filterMode: 'exclude' },
+    });
+
+    const updatedExplicitInclude = mergeTenantGraphs(preservedPartial, {
+      nodes: [],
+      edges: [
+        {
+          id: 'a->g:target',
+          source: 'a',
+          target: 'g',
+          type: 'target',
+          label: 'Target',
+          metadata: { targetMode: 'include' },
+        },
+      ],
+    });
+    expect(updatedExplicitInclude.edges[0]).toMatchObject({
+      label: 'Target',
+      metadata: { targetMode: 'include', filterMode: 'exclude' },
     });
   });
 });

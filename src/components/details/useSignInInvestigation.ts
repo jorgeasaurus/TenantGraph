@@ -349,6 +349,8 @@ export function createSignInInvestigationController(
   };
 }
 
+export type SignInInvestigationHandle = ReturnType<typeof useSignInInvestigation>;
+
 export function useSignInInvestigation(
   client: GraphClient,
   node: TenantNode | undefined,

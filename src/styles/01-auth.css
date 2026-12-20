@@ -11,6 +11,9 @@
 .network-background {
   --px: 0;
   --py: 0;
+  --cursor-x: 50%;
+  --cursor-y: 50%;
+  --cursor-active: 0;
   position: absolute;
   inset: 0;
   z-index: 0;
@@ -33,6 +36,32 @@
   background-size: 24px 24px, 96px 96px, 96px 96px;
   mask-image: radial-gradient(ellipse 84% 82% at 50% 48%, rgba(0, 0, 0, 0.96) 28%, rgba(0, 0, 0, 0.24) 84%, rgba(0, 0, 0, 0.06) 100%);
   -webkit-mask-image: radial-gradient(ellipse 84% 82% at 50% 48%, rgba(0, 0, 0, 0.96) 28%, rgba(0, 0, 0, 0.24) 84%, rgba(0, 0, 0, 0.06) 100%);
+}
+
+/* Cursor-illuminated dot-matrix highlight layer */
+.css-ambient-topology .ambient-grid-highlight {
+  position: absolute;
+  inset: 0;
+  opacity: var(--cursor-active, 0);
+  background-image: radial-gradient(circle at 1px 1px, rgba(125, 211, 252, 0.72) 1.25px, transparent 1.5px);
+  background-size: 24px 24px;
+  mask-image: radial-gradient(circle 220px at var(--cursor-x) var(--cursor-y), rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.35) 55%, rgba(0, 0, 0, 0) 100%);
+  -webkit-mask-image: radial-gradient(circle 220px at var(--cursor-x) var(--cursor-y), rgba(0, 0, 0, 0.95) 0%, rgba(0, 0, 0, 0.35) 55%, rgba(0, 0, 0, 0) 100%);
+  will-change: opacity;
+}
+
+/* Soft radial cursor spotlight glow */
+.css-ambient-topology .ambient-cursor-spotlight {
+  position: absolute;
+  inset: 0;
+  opacity: var(--cursor-active, 0);
+  background: radial-gradient(
+    circle 280px at var(--cursor-x) var(--cursor-y),
+    rgba(71, 168, 255, 0.16) 0%,
+    rgba(34, 211, 238, 0.07) 42%,
+    rgba(3, 6, 15, 0) 74%
+  );
+  will-change: opacity;
 }
 
 /* Multi-layered breathing aurora glows positioned asymmetrically around the flanks */
@@ -115,35 +144,37 @@
 }
 
 .ambient-edge {
+  --edge-energy: 0;
   fill: none;
-  stroke-width: 1.15;
+  stroke-width: calc(1.15 + var(--edge-energy, 0) * 0.9);
+  stroke-opacity: calc(0.75 + var(--edge-energy, 0) * 0.25);
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
 }
 
 .ambient-edge-blue {
-  stroke: rgba(56, 189, 248, 0.28);
+  stroke: rgba(56, 189, 248, calc(0.28 + var(--edge-energy, 0) * 0.48));
 }
 
 .ambient-edge-emerald {
-  stroke: rgba(16, 185, 129, 0.28);
+  stroke: rgba(16, 185, 129, calc(0.28 + var(--edge-energy, 0) * 0.48));
 }
 
 .ambient-edge-violet {
-  stroke: rgba(168, 85, 247, 0.28);
+  stroke: rgba(168, 85, 247, calc(0.28 + var(--edge-energy, 0) * 0.48));
 }
 
 .ambient-edge-cyan {
-  stroke: rgba(34, 211, 238, 0.28);
+  stroke: rgba(34, 211, 238, calc(0.28 + var(--edge-energy, 0) * 0.48));
 }
 
 .ambient-edge-amber {
-  stroke: rgba(245, 158, 11, 0.26);
+  stroke: rgba(245, 158, 11, calc(0.26 + var(--edge-energy, 0) * 0.5));
 }
 
 .ambient-edge-crimson {
-  stroke: rgba(244, 63, 94, 0.44);
-  stroke-width: 1.35;
+  stroke: rgba(244, 63, 94, calc(0.44 + var(--edge-energy, 0) * 0.46));
+  stroke-width: calc(1.35 + var(--edge-energy, 0) * 0.85);
 }
 
 .ambient-edge-dashed {
@@ -199,22 +230,26 @@
 }
 
 /* Vantage-matched circular nodes & hollow dashed CA rings */
+.ambient-node {
+  --node-energy: 0;
+}
+
 .ambient-node-body {
   fill: rgba(9, 14, 26, 0.94);
   stroke: currentColor;
-  stroke-width: 1.5;
+  stroke-width: calc(1.5 + var(--node-energy, 0) * 0.75);
   vector-effect: non-scaling-stroke;
 }
 
 .ambient-node-hollow .ambient-node-body {
   fill: rgba(3, 6, 15, 0.88);
   stroke-dasharray: 3.5 2.5;
-  stroke-width: 1.65;
+  stroke-width: calc(1.65 + var(--node-energy, 0) * 0.75);
 }
 
 .ambient-node-core {
   fill: currentColor;
-  opacity: 0.78;
+  opacity: calc(0.78 + var(--node-energy, 0) * 0.22);
 }
 
 .ambient-node-glyph {
@@ -223,12 +258,16 @@
   stroke-width: 1.45;
   stroke-linecap: round;
   stroke-linejoin: round;
-  opacity: 0.92;
+  opacity: calc(0.9 + var(--node-energy, 0) * 0.1);
 }
 
 .ambient-node-aura {
   fill: currentColor;
-  opacity: 0.08;
+  opacity: calc(0.03 + var(--node-energy, 0) * 0.22);
+}
+
+.ambient-node-hub .ambient-node-aura {
+  opacity: calc(0.08 + var(--node-energy, 0) * 0.24);
 }
 
 .ambient-radar-ring {
@@ -242,7 +281,7 @@
 }
 
 .ambient-node-label {
-  fill: rgba(203, 213, 225, 0.64);
+  fill: rgba(226, 232, 240, calc(0.64 + var(--node-energy, 0) * 0.36));
   font-family: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 10.5px;
   font-weight: 500;
@@ -251,6 +290,39 @@
   stroke: #03060f;
   stroke-width: 3.5px;
   stroke-linejoin: round;
+}
+
+/* Live cursor proximity tether lines, reticle, and click ripple waves */
+.ambient-tether-line {
+  stroke-width: 1.35;
+  stroke-dasharray: 4 3;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.ambient-reticle-ring {
+  fill: none;
+  stroke: rgba(125, 211, 252, 0.6);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+  vector-effect: non-scaling-stroke;
+}
+
+.ambient-reticle-dot {
+  fill: #7dd3fc;
+}
+
+.ambient-click-ripple {
+  fill: none;
+  stroke: rgba(71, 168, 255, 0.8);
+  stroke-width: 1.4;
+  vector-effect: non-scaling-stroke;
+}
+
+.ambient-click-ripple-inner {
+  stroke: rgba(34, 211, 238, 0.65);
+  stroke-dasharray: 4 4;
+  stroke-width: 1;
 }
 
 /* Dashed aggregate pills (+24 Devices, +18 Policies, +12 Apps) */
@@ -343,6 +415,13 @@
   .ambient-parallax-front {
     transform: none;
     transition: none;
+  }
+
+  .css-ambient-topology .ambient-grid-highlight,
+  .css-ambient-topology .ambient-cursor-spotlight,
+  .ambient-cursor-tethers,
+  .ambient-click-ripples {
+    display: none;
   }
 }
 

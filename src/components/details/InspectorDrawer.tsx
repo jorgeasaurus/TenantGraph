@@ -42,8 +42,21 @@ import {
 import type { InspectorTab } from '../layout/workspaceReducer';
 import { entraUrlForNode, graphQueryForNode, intuneUrlForNode } from './inspectorLinks';
 import { SignInInvestigation } from './SignInInvestigation';
+import type { SignInInvestigationHandle } from './useSignInInvestigation';
 
 type CopyResult = Promise<boolean> | boolean | void;
+type FocusableDomElement = HTMLElement | SVGElement;
+
+function captureActiveFocusable(): FocusableDomElement | null {
+  const active = document.activeElement;
+  if (
+    (active instanceof HTMLElement || active instanceof SVGElement) &&
+    typeof active.focus === 'function'
+  ) {
+    return active;
+  }
+  return null;
+}
 
 type InspectorDrawerProps = {
   activeTab: InspectorTab;
@@ -61,6 +74,7 @@ type InspectorDrawerProps = {
   readableSummary?: ReadableNodeSummary;
   selectedNode?: TenantNode;
   selectedPathTargetId?: string;
+  signInInvestigation?: SignInInvestigationHandle;
   onClearPath: () => void;
   onClose: () => void;
   onCopyEvidence: () => CopyResult;
@@ -106,6 +120,7 @@ export function InspectorDrawer({
   readableSummary,
   selectedNode,
   selectedPathTargetId,
+  signInInvestigation,
   onClearPath,
   onClose,
   onCopyEvidence,
@@ -122,7 +137,7 @@ export function InspectorDrawer({
   const drawerRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const tabButtonRefs = useRef<Partial<Record<InspectorTab, HTMLButtonElement | null>>>({});
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const previousFocusRef = useRef<FocusableDomElement | null>(null);
   const [relationshipQuery, setRelationshipQuery] = useState('');
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [showAllFindings, setShowAllFindings] = useState(false);
@@ -132,10 +147,11 @@ export function InspectorDrawer({
 
   useEffect(() => {
     const drawerElement = drawerRef.current;
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    previousFocusRef.current = captureActiveFocusable();
     const frame = window.requestAnimationFrame(() => {
-      closeButtonRef.current?.focus();
+      if (!document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        closeButtonRef.current?.focus();
+      }
     });
     return () => {
       window.cancelAnimationFrame(frame);
@@ -145,7 +161,7 @@ export function InspectorDrawer({
         !active ||
         active === document.body ||
         Boolean(drawerElement && drawerElement.contains(active));
-      if (focusInsideOrBody && previous?.isConnected) {
+      if (focusInsideOrBody && previous?.isConnected && typeof previous.focus === 'function') {
         previous.focus();
       }
       previousFocusRef.current = null;
@@ -755,6 +771,7 @@ export function InspectorDrawer({
               <SignInInvestigation
                 autoLoad
                 client={client}
+                investigation={signInInvestigation}
                 node={objectNode}
                 onProjectEvent={onProjectSignInEvent}
               />

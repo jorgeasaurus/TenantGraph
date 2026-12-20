@@ -15,18 +15,22 @@ import { emptyTenantGraph, tenantNodeTypes, tenantRelationshipTypes } from '../.
 import {
   defaultRelationshipFilter,
   defaultTypeFilter,
+  enabledKeys,
+  filterTenantGraph,
+  isVirtualTenantGroup,
   mergeTenantGraphs,
+  metadataText,
   relationshipLabel,
 } from '../../utils/graphUtils';
 import { nodeTypesForZone } from '../../utils/graphZones';
 import { graphZoneDefinitions, type GraphZoneId } from '../../utils/typePresentation';
 import type { GraphLayoutMode } from '../graph/svgGraphModel';
+import { shouldTriggerRemoteSearch } from './omniboxItems';
 
-const defaultGraphObjectLimit = 180;
-const graphObjectLimitStep = 180;
 const defaultResultLimit = 30;
 const resultLimitStep = 30;
 const maxFocusHistory = 30;
+const maxLensSeedNodes = 24;
 
 export type InspectorTab = 'overview' | 'relationships' | 'path' | 'signins';
 export type LeftDrawerTab = null | 'filters' | 'hygiene';
@@ -51,7 +55,6 @@ export type WorkspaceState = {
   focusHistoryIndex: number;
   focusedZoneId?: string;
   graph: TenantGraph;
-  graphObjectLimit: number;
   inspectorOpen: boolean;
   inspectorTab: InspectorTab;
   lastExpandedNodeId?: string;
@@ -68,6 +71,8 @@ export type WorkspaceState = {
   resultLimit: number;
   searching: boolean;
   searchTerm: string;
+  seedNodeIds?: string[];
+  seedVersion: number;
   selectedEdgeId?: string;
   selectedNodeId?: string;
   typeFilter: Record<string, boolean>;
@@ -102,12 +107,10 @@ export type WorkspaceAction =
   | { type: 'setDepth'; depth: number }
   | { type: 'setFocusDepth'; focusDepth: number }
   | { type: 'setInspectorTab'; tab: InspectorTab }
-  | { type: 'setLayoutMode'; layoutMode: GraphLayoutMode }
   | { type: 'setOmniboxOpen'; open: boolean }
   | { type: 'setPathTarget'; targetId?: string }
   | { type: 'setSearchTerm'; searchTerm: string }
   | { type: 'setViewMode'; mode: WorkspaceViewMode }
-  | { type: 'showMoreGraph'; total: number }
   | { type: 'showMoreResults'; total: number }
   | { type: 'startExpand'; nodeId: string }
   | { type: 'startOverview' }
@@ -127,7 +130,6 @@ export function initialWorkspaceState(): WorkspaceState {
     focusHistory: [],
     focusHistoryIndex: -1,
     graph: emptyTenantGraph,
-    graphObjectLimit: defaultGraphObjectLimit,
     inspectorOpen: false,
     inspectorTab: 'overview',
     layoutMode: 'auto',
@@ -140,6 +142,8 @@ export function initialWorkspaceState(): WorkspaceState {
     resultLimit: defaultResultLimit,
     searching: false,
     searchTerm: '',
+    seedNodeIds: undefined,
+    seedVersion: 0,
     typeFilter: defaultTypeFilter(),
     viewMode: 'topology',
     warnings: [],
@@ -239,6 +243,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         focusHistoryIndex: 0,
         inspectorOpen: false,
         loading: '',
+        seedNodeIds: undefined,
       };
     }
     case 'pinPath': {
@@ -297,15 +302,23 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         viewMode: 'flow',
       };
     }
-    case 'resetFilters':
+    case 'resetFilters': {
+      const nextTypeFilter = defaultTypeFilter();
+      const nextRelationshipFilter = defaultRelationshipFilter();
+      const defaultFocus = state.graph.nodes[0]?.id;
+      const shouldReseed = state.activeLens !== 'all' || Boolean(state.focusedZoneId) || Boolean(state.seedNodeIds);
       return {
         ...state,
         activeLens: 'all',
+        centralNodeId: shouldReseed ? defaultFocus ?? state.centralNodeId : state.centralNodeId,
         focusDepth: 0,
         focusedZoneId: undefined,
-        relationshipFilter: defaultRelationshipFilter(),
-        typeFilter: defaultTypeFilter(),
+        relationshipFilter: nextRelationshipFilter,
+        seedNodeIds: undefined,
+        seedVersion: shouldReseed ? state.seedVersion + 1 : state.seedVersion,
+        typeFilter: nextTypeFilter,
       };
+    }
     case 'searchFailed':
       return { ...state, error: action.error, searching: false };
     case 'searchLoaded':
@@ -327,17 +340,24 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         id: action.zoneId,
         label: zoneLabel,
       });
+      const nextTypeFilter = Object.fromEntries(tenantNodeTypes.map((type) => [type, nodeTypes.has(type)]));
+      const seedNodeIds = computeSeedNodeIds(state.graph, 'all', nextTypeFilter, state.relationshipFilter);
+      const topSeed = seedNodeIds[0];
 
       return {
         ...state,
         ...history,
         activeLens: 'all',
+        centralNodeId: topSeed ?? state.centralNodeId,
         focusDepth: 0,
         focusedZoneId: action.zoneId,
         inspectorOpen: false,
         resultLimit: defaultResultLimit,
+        seedNodeIds: seedNodeIds.length > 0 ? seedNodeIds : undefined,
+        seedVersion: state.seedVersion + 1,
         selectedEdgeId: undefined,
-        typeFilter: Object.fromEntries(tenantNodeTypes.map((type) => [type, nodeTypes.has(type)])),
+        selectedNodeId: topSeed ?? state.selectedNodeId,
+        typeFilter: nextTypeFilter,
       };
     }
     case 'selectEdge': {
@@ -382,7 +402,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         selectedEdgeId: undefined,
         pinnedPathSourceId: undefined,
         pathTargetId: undefined,
-        inspectorOpen: action.openInspector ?? true,
+        inspectorOpen: action.openInspector ?? state.inspectorOpen,
         inspectorTab: action.tab ?? state.inspectorTab,
         omniboxOpen: false,
       };
@@ -396,18 +416,6 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         inspectorTab: action.tab,
         inspectorOpen: Boolean(state.selectedNodeId || state.selectedEdgeId),
-      };
-    case 'setLayoutMode':
-      return {
-        ...state,
-        layoutMode: action.layoutMode,
-        focusedZoneId: undefined,
-        viewMode:
-          action.layoutMode === 'causalFlow'
-            ? 'flow'
-            : state.viewMode === 'flow'
-              ? 'topology'
-              : state.viewMode,
       };
     case 'setOmniboxOpen':
       return { ...state, omniboxOpen: action.open };
@@ -424,7 +432,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         ...state,
         searchTerm: action.searchTerm,
         remoteResults: [],
-        searching: action.searchTerm.trim() ? state.searching : false,
+        searching: shouldTriggerRemoteSearch(action.searchTerm) ? state.searching : false,
         focusedZoneId: undefined,
         resultLimit: defaultResultLimit,
       };
@@ -435,11 +443,6 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         layoutMode: action.mode === 'flow' ? 'causalFlow' : 'hopRing',
         leftDrawerTab:
           action.mode === 'hygiene' ? 'hygiene' : state.leftDrawerTab === 'hygiene' ? null : state.leftDrawerTab,
-      };
-    case 'showMoreGraph':
-      return {
-        ...state,
-        graphObjectLimit: Math.min(state.graphObjectLimit + graphObjectLimitStep, action.total),
       };
     case 'showMoreResults':
       return { ...state, resultLimit: Math.min(state.resultLimit + resultLimitStep, action.total) };
@@ -470,16 +473,22 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         },
         focusedZoneId: undefined,
       };
-    case 'toggleType':
-      return {
-        ...state,
-        activeLens: 'all',
-        typeFilter: {
-          ...state.typeFilter,
-          [action.nodeType]: !state.typeFilter[action.nodeType],
-        },
-        focusedZoneId: undefined,
+    case 'toggleType': {
+      const nextTypeFilter = {
+        ...state.typeFilter,
+        [action.nodeType]: !state.typeFilter[action.nodeType],
       };
+      return withFilterReseedIfNeeded(
+        {
+          ...state,
+          activeLens: 'all',
+          typeFilter: nextTypeFilter,
+          focusedZoneId: undefined,
+        },
+        nextTypeFilter,
+        state.relationshipFilter,
+      );
+    }
     case 'toggleZoneTypes': {
       const zoneTypes = nodeTypesForZone(action.zoneId);
       if (zoneTypes.size === 0) {
@@ -490,12 +499,16 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       for (const type of zoneTypes) {
         nextTypeFilter[type] = !allEnabled;
       }
-      return {
-        ...state,
-        activeLens: 'all',
-        typeFilter: nextTypeFilter,
-        focusedZoneId: undefined,
-      };
+      return withFilterReseedIfNeeded(
+        {
+          ...state,
+          activeLens: 'all',
+          typeFilter: nextTypeFilter,
+          focusedZoneId: undefined,
+        },
+        nextTypeFilter,
+        state.relationshipFilter,
+      );
     }
     default:
       return state;
@@ -504,20 +517,32 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
 
 function applyLensState(state: WorkspaceState, lens: QuickLensId): WorkspaceState {
   if (lens === 'all') {
+    const nextTypeFilter = defaultTypeFilter();
+    const nextRelFilter = defaultRelationshipFilter();
+    const defaultFocus = state.graph.nodes[0]?.id;
     return {
       ...state,
       activeLens: 'all',
+      centralNodeId: defaultFocus ?? state.centralNodeId,
       focusedZoneId: undefined,
-      typeFilter: defaultTypeFilter(),
-      relationshipFilter: defaultRelationshipFilter(),
+      typeFilter: nextTypeFilter,
+      relationshipFilter: nextRelFilter,
       layoutMode: 'auto',
       viewMode: 'topology',
       omniboxOpen: false,
+      seedNodeIds: undefined,
+      seedVersion: state.seedVersion + 1,
     };
   }
 
+  let types: Set<TenantNodeType>;
+  let rels: Set<TenantRelationshipType>;
+  let viewMode: WorkspaceViewMode;
+  let layoutMode: GraphLayoutMode;
+  let leftDrawerTab: LeftDrawerTab = state.leftDrawerTab;
+
   if (lens === 'blockedCa') {
-    const types = new Set<TenantNodeType>([
+    types = new Set<TenantNodeType>([
       'user',
       'device',
       'cloudApp',
@@ -526,7 +551,7 @@ function applyLensState(state: WorkspaceState, lens: QuickLensId): WorkspaceStat
       'conditionalAccessPolicy',
       'networkLocation',
     ]);
-    const rels = new Set<TenantRelationshipType>([
+    rels = new Set<TenantRelationshipType>([
       'signedIn',
       'accessed',
       'blockedBy',
@@ -534,20 +559,10 @@ function applyLensState(state: WorkspaceState, lens: QuickLensId): WorkspaceStat
       'grantedBy',
       'primaryUser',
     ]);
-    return {
-      ...state,
-      activeLens: 'blockedCa',
-      focusedZoneId: undefined,
-      typeFilter: Object.fromEntries(tenantNodeTypes.map((type) => [type, types.has(type)])),
-      relationshipFilter: Object.fromEntries(tenantRelationshipTypes.map((rel) => [rel, rels.has(rel)])),
-      viewMode: 'flow',
-      layoutMode: 'causalFlow',
-      omniboxOpen: false,
-    };
-  }
-
-  if (lens === 'broadTargets') {
-    const types = new Set<TenantNodeType>([
+    viewMode = 'flow';
+    layoutMode = 'causalFlow';
+  } else if (lens === 'broadTargets') {
+    types = new Set<TenantNodeType>([
       'group',
       'app',
       'appAssignment',
@@ -558,34 +573,124 @@ function applyLensState(state: WorkspaceState, lens: QuickLensId): WorkspaceStat
       'assignmentFilter',
       'scopeTag',
     ]);
-    const rels = new Set<TenantRelationshipType>(['assignment', 'target', 'filteredBy', 'scopeTag']);
-    return {
-      ...state,
-      activeLens: 'broadTargets',
-      focusedZoneId: undefined,
-      typeFilter: Object.fromEntries(tenantNodeTypes.map((type) => [type, types.has(type)])),
-      relationshipFilter: Object.fromEntries(tenantRelationshipTypes.map((rel) => [rel, rels.has(rel)])),
-      viewMode: 'hygiene',
-      layoutMode: 'hopRing',
-      leftDrawerTab: 'hygiene',
-      omniboxOpen: false,
-    };
+    rels = new Set<TenantRelationshipType>(['assignment', 'target', 'filteredBy', 'scopeTag']);
+    viewMode = 'hygiene';
+    layoutMode = 'hopRing';
+    leftDrawerTab = 'hygiene';
+  } else {
+    // noncompliant
+    types = new Set<TenantNodeType>(['user', 'device', 'compliancePolicy', 'conditionalAccessPolicy', 'group']);
+    rels = new Set<TenantRelationshipType>(['primaryUser', 'memberOf', 'assignment', 'target', 'blockedBy']);
+    viewMode = 'hygiene';
+    layoutMode = 'hopRing';
+    leftDrawerTab = 'hygiene';
   }
 
-  // noncompliant
-  const types = new Set<TenantNodeType>(['user', 'device', 'compliancePolicy', 'conditionalAccessPolicy', 'group']);
-  const rels = new Set<TenantRelationshipType>(['primaryUser', 'memberOf', 'assignment', 'target', 'blockedBy']);
+  const nextTypeFilter = Object.fromEntries(tenantNodeTypes.map((type) => [type, types.has(type)]));
+  const nextRelationshipFilter = Object.fromEntries(tenantRelationshipTypes.map((rel) => [rel, rels.has(rel)]));
+  const seedNodeIds = computeSeedNodeIds(state.graph, lens, nextTypeFilter, nextRelationshipFilter);
+  const topSeed = seedNodeIds[0];
+
   return {
     ...state,
-    activeLens: 'noncompliant',
+    activeLens: lens,
+    centralNodeId: topSeed ?? state.centralNodeId,
     focusedZoneId: undefined,
-    typeFilter: Object.fromEntries(tenantNodeTypes.map((type) => [type, types.has(type)])),
-    relationshipFilter: Object.fromEntries(tenantRelationshipTypes.map((rel) => [rel, rels.has(rel)])),
-    viewMode: 'hygiene',
-    layoutMode: 'hopRing',
-    leftDrawerTab: 'hygiene',
+    typeFilter: nextTypeFilter,
+    relationshipFilter: nextRelationshipFilter,
+    viewMode,
+    layoutMode,
+    leftDrawerTab,
     omniboxOpen: false,
+    seedNodeIds: seedNodeIds.length > 0 ? seedNodeIds : undefined,
+    seedVersion: state.seedVersion + 1,
+    selectedEdgeId: undefined,
+    selectedNodeId: topSeed ?? state.selectedNodeId,
   };
+}
+
+function withFilterReseedIfNeeded(
+  state: WorkspaceState,
+  typeFilter: Record<string, boolean>,
+  relationshipFilter: Record<string, boolean>,
+): WorkspaceState {
+  const focusNode = state.graph.nodes.find((node) => node.id === state.centralNodeId);
+  if (focusNode && typeFilter[focusNode.type]) {
+    return state;
+  }
+
+  const seedNodeIds = computeSeedNodeIds(state.graph, 'all', typeFilter, relationshipFilter);
+  const topSeed = seedNodeIds[0];
+  return {
+    ...state,
+    centralNodeId: topSeed,
+    selectedNodeId: topSeed,
+    selectedEdgeId: undefined,
+    seedNodeIds: seedNodeIds.length > 0 ? seedNodeIds : undefined,
+    seedVersion: state.seedVersion + 1,
+  };
+}
+
+export function computeSeedNodeIds(
+  graph: TenantGraph,
+  lens: QuickLensId,
+  typeFilter: Record<string, boolean>,
+  relationshipFilter: Record<string, boolean>,
+): string[] {
+  const filtered = filterTenantGraph(graph, enabledKeys(typeFilter), enabledKeys(relationshipFilter));
+  if (filtered.nodes.length === 0) {
+    return [];
+  }
+
+  const degree = new Map<string, number>();
+  const incidentBlocked = new Set<string>();
+  const incidentExclusion = new Set<string>();
+  for (const edge of filtered.edges) {
+    degree.set(edge.source, (degree.get(edge.source) ?? 0) + 1);
+    degree.set(edge.target, (degree.get(edge.target) ?? 0) + 1);
+    if (edge.type === 'blockedBy') {
+      incidentBlocked.add(edge.source);
+      incidentBlocked.add(edge.target);
+    }
+    if (edge.metadata?.targetMode === 'exclude') {
+      incidentExclusion.add(edge.source);
+      incidentExclusion.add(edge.target);
+    }
+  }
+
+  const scoreNode = (node: TenantNode): number => {
+    const deg = degree.get(node.id) ?? 0;
+    let score = Math.min(deg, 20);
+
+    if (lens === 'broadTargets') {
+      if (isVirtualTenantGroup(node)) score += 100;
+      else if (node.type === 'appAssignment') score += 65;
+      else if (node.type === 'assignmentFilter') score += 55;
+      else if (node.type === 'app' || node.type === 'compliancePolicy' || node.type === 'settingsCatalogPolicy') score += 45;
+      else if (node.type === 'group') score += 30;
+      if (incidentExclusion.has(node.id)) score += 25;
+    } else if (lens === 'blockedCa') {
+      if (node.type === 'signInEvent') score += 110;
+      else if (node.type === 'conditionalAccessPolicy') score += 95;
+      else if (incidentBlocked.has(node.id)) score += 85;
+      else if (node.type === 'device' && metadataText(node, 'compliance')?.toLowerCase() === 'noncompliant') score += 60;
+      else if (node.type === 'user') score += 40;
+      else if (node.type === 'cloudApp' || node.type === 'app') score += 35;
+    } else if (lens === 'noncompliant') {
+      if (node.type === 'device' && metadataText(node, 'compliance')?.toLowerCase() === 'noncompliant') score += 120;
+      else if (node.type === 'compliancePolicy') score += 70;
+      else if (node.type === 'conditionalAccessPolicy') score += 60;
+      else if (node.type === 'user') score += 35;
+      else if (node.type === 'device') score += 20;
+    }
+
+    return score;
+  };
+
+  return filtered.nodes
+    .toSorted((a, b) => scoreNode(b) - scoreNode(a) || a.label.localeCompare(b.label))
+    .slice(0, maxLensSeedNodes)
+    .map((node) => node.id);
 }
 
 function pushFocusHistory(
@@ -632,21 +737,29 @@ function applyHistoryIndex(state: WorkspaceState, targetIndex: number): Workspac
       viewMode: 'topology',
       layoutMode: 'auto',
       inspectorOpen: false,
+      seedNodeIds: undefined,
+      seedVersion: state.seedVersion + 1,
     };
   }
 
   if (entry.kind === 'cluster' && entry.id) {
     const nodeTypes = nodeTypesForZone(entry.id);
+    const nextTypeFilter =
+      nodeTypes.size > 0
+        ? Object.fromEntries(tenantNodeTypes.map((type) => [type, nodeTypes.has(type)]))
+        : state.typeFilter;
+    const seedNodeIds = computeSeedNodeIds(state.graph, 'all', nextTypeFilter, state.relationshipFilter);
     return {
       ...state,
       focusHistoryIndex: targetIndex,
       focusedZoneId: entry.id,
+      centralNodeId: seedNodeIds[0] ?? state.centralNodeId,
+      selectedNodeId: seedNodeIds[0] ?? state.selectedNodeId,
       selectedEdgeId: undefined,
       inspectorOpen: false,
-      typeFilter:
-        nodeTypes.size > 0
-          ? Object.fromEntries(tenantNodeTypes.map((type) => [type, nodeTypes.has(type)]))
-          : state.typeFilter,
+      typeFilter: nextTypeFilter,
+      seedNodeIds: seedNodeIds.length > 0 ? seedNodeIds : undefined,
+      seedVersion: state.seedVersion + 1,
     };
   }
 

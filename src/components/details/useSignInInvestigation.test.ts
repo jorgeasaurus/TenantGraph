@@ -283,4 +283,33 @@ describe('sign-in investigation controller regressions (C2, H1, H2)', () => {
     expect(observedCalls[2]?.scopes).toEqual([...signInLogScopes, ...conditionalAccessDetailScopes]);
     controller.dispose();
   });
+
+  it('M10: preserves loaded sign-in events without refetching when autoLoad toggles off and back on (tab switch / inspector reopen)', async () => {
+    const fetchCount = vi.fn();
+    const client = mockGraphClient({
+      async getPage<T>(): Promise<{ value: T[] }> {
+        fetchCount();
+        return {
+          value: [rawSignIn({ id: 'evt-persisted', userId: 'mark-123', userPrincipalName: 'mark.scout@lumon.example' }) as T],
+        };
+      },
+    });
+
+    const controller = createSignInInvestigationController(client, { autoLoadDelayMs: 0 });
+    controller.setNode(userA, true);
+    await controller.load('replace');
+    expect(fetchCount).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().events.map((e) => e.id)).toEqual(['evt-persisted']);
+
+    // Simulate switching away from Sign-ins tab (autoLoad: false) and back (autoLoad: true)
+    controller.setNode(userA, false);
+    controller.setNode(userA, true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fetchCount).toHaveBeenCalledTimes(1);
+    expect(controller.getSnapshot().events.map((e) => e.id)).toEqual(['evt-persisted']);
+    expect(controller.getSnapshot().hasLoaded).toBe(true);
+    controller.dispose();
+  });
 });

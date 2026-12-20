@@ -57,6 +57,7 @@ describe('admin insights', () => {
     const dayMs = 86_400_000;
     const withinWindow = new Date(Date.now() - 15 * dayMs).toISOString();
     const outsideWindow = new Date(Date.now() - 45 * dayMs).toISOString();
+    const futureDate = new Date(Date.now() + 5 * dayMs).toISOString();
 
     const analysis = analyzeAdminImpact(
       {
@@ -73,6 +74,12 @@ describe('admin insights', () => {
             label: 'Older 45d Policy',
             metadata: { modified: outsideWindow },
           },
+          {
+            id: 'compliancePolicy:future',
+            type: 'compliancePolicy',
+            label: 'Future Policy',
+            metadata: { modified: futureDate },
+          },
         ],
         edges: [],
       },
@@ -81,6 +88,7 @@ describe('admin insights', () => {
 
     expect(analysis.recentChanges.map((item) => item.title)).toContain('Fresh Policy changed recently');
     expect(analysis.recentChanges.map((item) => item.title)).not.toContain('Older 45d Policy changed recently');
+    expect(analysis.recentChanges.map((item) => item.title)).not.toContain('Future Policy changed recently');
   });
 
   it('scopes blast radius to the selected object neighborhood', () => {

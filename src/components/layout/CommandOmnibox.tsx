@@ -87,7 +87,7 @@ export function CommandOmnibox({
 }: CommandOmniboxProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | SVGElement | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const searchScheduler = useMemo(() => createDebouncedSearchScheduler(180), []);
   const invokeRunSearch = useEffectEvent((query: string) => {
@@ -151,15 +151,19 @@ export function CommandOmnibox({
   // Capture trigger element on open, focus input, and restore focus on close
   useEffect(() => {
     if (!open) {
-      if (previousFocusRef.current?.isConnected) {
+      if (previousFocusRef.current?.isConnected && typeof previousFocusRef.current.focus === 'function') {
         previousFocusRef.current.focus();
       }
       previousFocusRef.current = null;
       return;
     }
 
+    const active = document.activeElement;
     previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      (active instanceof HTMLElement || active instanceof SVGElement) &&
+      typeof active.focus === 'function'
+        ? active
+        : null;
     setActiveIndex(0);
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus();

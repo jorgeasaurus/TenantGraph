@@ -9,6 +9,28 @@ import { readableObjectType } from '../../utils/readableGraph';
 import { graphZoneDefinitions, sidebarTypeSections, type GraphZoneId } from '../../utils/typePresentation';
 import type { QuickLensId, WorkspaceViewMode } from './workspaceReducer';
 
+export function isTextEntryTarget(
+  target: {
+    closest?: (selector: string) => unknown;
+    isContentEditable?: boolean;
+    tagName?: string;
+  } | null,
+): boolean {
+  if (!target) {
+    return false;
+  }
+  if (target.isContentEditable) {
+    return true;
+  }
+  const tag = target.tagName?.toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+    return true;
+  }
+  return Boolean(
+    target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]'),
+  );
+}
+
 export function shouldTriggerRemoteSearch(query: string): boolean {
   const trimmed = query.trim();
   if (!trimmed) {

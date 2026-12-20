@@ -280,4 +280,101 @@ describe('SvgGraphStore focus-first progressive model', () => {
     expect(pos.x).toBeGreaterThanOrEqual(12);
     expect(pos.y).toBeGreaterThanOrEqual(12);
   });
+
+  it('H2: seeds canvas from lens seedNodeIds when seedVersion increments and falls back cleanly on disconnected filtered views', () => {
+    const graph: TenantGraph = {
+      nodes: [
+        makeNode('user:mark', 'user', 'Mark Scout'),
+        makeNode('device:bad-1', 'device', 'OUTIE-1', { compliance: 'noncompliant' }),
+        makeNode('device:bad-2', 'device', 'OUTIE-2', { compliance: 'noncompliant' }),
+        makeNode('device:bad-3', 'device', 'OUTIE-3', { compliance: 'noncompliant' }),
+      ],
+      edges: [makeEdge('e1', 'user:mark', 'device:bad-1', 'primaryUser')],
+    };
+
+    const store = new SvgGraphStore();
+    store.syncFromGraph(graph, { centralNodeId: 'user:mark' });
+    expect(store.nodes.has('device:bad-2')).toBe(false);
+
+    // Apply "Noncompliant" lens via seedNodeIds + bumped seedVersion
+    const seeded = store.syncFromGraph(graph, {
+      centralNodeId: 'device:bad-1',
+      seedNodeIds: ['device:bad-1', 'device:bad-2', 'device:bad-3'],
+      seedVersion: 1,
+    });
+    expect(seeded.resetPerformed).toBe(true);
+    expect(store.focusKey).toBe('device:bad-1');
+    expect(store.nodes.has('device:bad-1')).toBe(true);
+    expect(store.nodes.has('device:bad-2')).toBe(true);
+    expect(store.nodes.has('device:bad-3')).toBe(true);
+    // Focus neighbor is also included
+    expect(store.nodes.has('user:mark')).toBe(true);
+
+    // Filtering out users leaves only disconnected devices -> should still populate all 3, not 1 dot
+    const filteredOnlyDevices: TenantGraph = {
+      nodes: graph.nodes.filter((n) => n.type === 'device'),
+      edges: [],
+    };
+    const filteredStore = new SvgGraphStore();
+    filteredStore.syncFromGraph(filteredOnlyDevices, { centralNodeId: 'user:mark' });
+    expect(filteredStore.objectCount()).toBe(3);
+  });
+
+  it('M6: reports capped=true when aggregate reveal hits NODE_LIMIT=400', () => {
+    const nodes: TenantNode[] = [makeNode('group:mega', 'group', 'All Corp Users')];
+    const edges: TenantEdge[] = [];
+    for (let i = 0; i < NODE_LIMIT + 30; i += 1) {
+      const id = `user:u-${i}`;
+      nodes.push(makeNode(id, 'user', `User ${i}`));
+      edges.push(makeEdge(`e:${i}`, 'group:mega', id, 'member'));
+    }
+
+    const graph: TenantGraph = { nodes, edges };
+    const store = new SvgGraphStore();
+    store.syncFromGraph(graph, { centralNodeId: 'group:mega' });
+
+    let sawCapped = false;
+    for (let step = 0; step < 30; step += 1) {
+      const agg = store.aggregateNodes()[0];
+      if (!agg) break;
+      const res = store.revealAggregate(agg.key, graph);
+      if (res.capped) {
+        sawCapped = true;
+        break;
+      }
+    }
+
+    expect(store.objectCount()).toBe(NODE_LIMIT);
+    expect(sawCapped).toBe(true);
+  });
+
+  it('M7: respects pruned nodes in projected sign-in events across subsequent node clicks', () => {
+    const graph: TenantGraph = {
+      nodes: [
+        makeNode('user:mark', 'user', 'Mark Scout'),
+        makeNode('signInEvent:evt-1', 'signInEvent', 'Failure / Kier', { result: 'Failure' }),
+        makeNode('cloudApp:kier', 'cloudApp', 'Kier Keeper'),
+        makeNode('conditionalAccessPolicy:ca-1', 'conditionalAccessPolicy', 'Block BYOD'),
+      ],
+      edges: [
+        makeEdge('e1', 'user:mark', 'signInEvent:evt-1', 'signedIn'),
+        makeEdge('e2', 'signInEvent:evt-1', 'cloudApp:kier', 'accessed'),
+        makeEdge('e3', 'signInEvent:evt-1', 'conditionalAccessPolicy:ca-1', 'blockedBy'),
+      ],
+    };
+
+    const store = new SvgGraphStore();
+    store.syncFromGraph(graph, { centralNodeId: 'user:mark', selectedNodeId: 'signInEvent:evt-1' });
+    expect(store.nodes.has('cloudApp:kier')).toBe(true);
+    expect(store.nodes.has('conditionalAccessPolicy:ca-1')).toBe(true);
+
+    // User prunes cloudApp:kier
+    expect(store.pruneNode('cloudApp:kier')).toBe(true);
+    expect(store.nodes.has('cloudApp:kier')).toBe(false);
+
+    // Clicking another node triggers re-sync -> cloudApp:kier MUST stay pruned!
+    store.syncFromGraph(graph, { centralNodeId: 'user:mark', selectedNodeId: 'conditionalAccessPolicy:ca-1' });
+    expect(store.nodes.has('cloudApp:kier')).toBe(false);
+    expect(store.nodes.has('conditionalAccessPolicy:ca-1')).toBe(true);
+  });
 });

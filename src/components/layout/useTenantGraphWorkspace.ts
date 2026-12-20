@@ -7,7 +7,7 @@ import type { SignInEvent } from '../../models/signInLog';
 import type { TenantNode, TenantNodeType, TenantRelationshipType } from '../../models/tenantGraph';
 import { enabledKeys, nodeExpansionState } from '../../utils/graphUtils';
 import type { GraphZoneId } from '../../utils/typePresentation';
-import type { GraphLayoutMode } from '../graph/svgGraphModel';
+import { shouldTriggerRemoteSearch } from './omniboxItems';
 import {
   initialWorkspaceState,
   workspaceReducer,
@@ -16,7 +16,10 @@ import {
   type QuickLensId,
   type WorkspaceViewMode,
 } from './workspaceReducer';
-import { selectWorkspaceDerived } from './workspaceSelectors';
+import {
+  selectWorkspaceGraphDerived,
+  selectWorkspaceSearchResults,
+} from './workspaceSelectors';
 
 export { initialWorkspaceState, workspaceReducer } from './workspaceReducer';
 
@@ -37,11 +40,92 @@ export function createSearchRequestGate() {
   };
 }
 
+export function createExpansionDeduplicator() {
+  const inFlight = new Map<string, { depth: number; promise: Promise<void> }>();
+
+  return {
+    clear() {
+      inFlight.clear();
+    },
+    run(nodeId: string, depth: number, task: () => Promise<void>): Promise<void> {
+      const existing = inFlight.get(nodeId);
+      if (existing && existing.depth >= depth) {
+        return existing.promise;
+      }
+
+      const promise = task().finally(() => {
+        if (inFlight.get(nodeId)?.promise === promise) {
+          inFlight.delete(nodeId);
+        }
+      });
+      inFlight.set(nodeId, { depth, promise });
+      return promise;
+    },
+  };
+}
+
 export function useTenantGraphWorkspace(client: GraphClient) {
   const initialLoadStarted = useRef(false);
   const [state, dispatch] = useReducer(workspaceReducer, undefined, initialWorkspaceState);
-  const derived = useMemo(() => selectWorkspaceDerived(state), [state]);
+  const graphDerived = useMemo(
+    () =>
+      selectWorkspaceGraphDerived({
+        depth: state.depth,
+        expandedDepthByNode: state.expandedDepthByNode,
+        focusDepth: state.focusDepth,
+        focusHistory: state.focusHistory,
+        focusHistoryIndex: state.focusHistoryIndex,
+        focusedZoneId: state.focusedZoneId,
+        graph: state.graph,
+        pathTargetId: state.pathTargetId,
+        pinnedPathSourceId: state.pinnedPathSourceId,
+        relationshipFilter: state.relationshipFilter,
+        selectedEdgeId: state.selectedEdgeId,
+        selectedNodeId: state.selectedNodeId,
+        typeFilter: state.typeFilter,
+      }),
+    [
+      state.depth,
+      state.expandedDepthByNode,
+      state.focusDepth,
+      state.focusHistory,
+      state.focusHistoryIndex,
+      state.focusedZoneId,
+      state.graph,
+      state.pathTargetId,
+      state.pinnedPathSourceId,
+      state.relationshipFilter,
+      state.selectedEdgeId,
+      state.selectedNodeId,
+      state.typeFilter,
+    ],
+  );
+  const searchResults = useMemo(
+    () =>
+      selectWorkspaceSearchResults(
+        state.graph,
+        state.searchTerm,
+        state.remoteResults,
+        graphDerived.visibleTypes,
+        graphDerived.selectedNode,
+      ),
+    [
+      graphDerived.selectedNode,
+      graphDerived.visibleTypes,
+      state.graph,
+      state.remoteResults,
+      state.searchTerm,
+    ],
+  );
+  const derived = useMemo(
+    () => ({
+      ...graphDerived,
+      searchResults,
+    }),
+    [graphDerived, searchResults],
+  );
   const searchGate = useMemo(() => createSearchRequestGate(), []);
+  const expansionDeduper = useMemo(() => createExpansionDeduplicator(), []);
   const typeFilterRef = useRef(state.typeFilter);
   const searchTermRef = useRef(state.searchTerm);
 
@@ -52,6 +136,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
   const loadGraph = useCallback(async () => {
     searchGate.cancel();
+    expansionDeduper.clear();
     dispatch({ type: 'startOverview' });
 
     try {
@@ -62,7 +147,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
         error: loadError instanceof Error ? loadError.message : 'Unable to load Microsoft Graph data.',
       });
     }
-  }, [client, searchGate]);
+  }, [client, expansionDeduper, searchGate]);
 
   useEffect(() => {
     if (initialLoadStarted.current) {
@@ -81,23 +166,25 @@ export function useTenantGraphWorkspace(client: GraphClient) {
         return;
       }
 
-      dispatch({ type: 'startExpand', nodeId: node.id });
+      return expansionDeduper.run(node.id, targetDepth, async () => {
+        dispatch({ type: 'startExpand', nodeId: node.id });
 
-      try {
-        dispatch({
-          type: 'expandLoaded',
-          nodeId: node.id,
-          depth: targetDepth,
-          result: await expandTenantNode(client, node, targetDepth),
-        });
-      } catch (expandError) {
-        dispatch({
-          type: 'expandFailed',
-          error: expandError instanceof Error ? expandError.message : 'Unable to expand node.',
-        });
-      }
+        try {
+          dispatch({
+            type: 'expandLoaded',
+            nodeId: node.id,
+            depth: targetDepth,
+            result: await expandTenantNode(client, node, targetDepth),
+          });
+        } catch (expandError) {
+          dispatch({
+            type: 'expandFailed',
+            error: expandError instanceof Error ? expandError.message : 'Unable to expand node.',
+          });
+        }
+      });
     },
-    [client, state.depth, state.expandedDepthByNode],
+    [client, expansionDeduper, state.depth, state.expandedDepthByNode],
   );
 
   const selectNode = useCallback(
@@ -154,7 +241,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
   const runSearch = useCallback(
     async (explicitTerm?: string) => {
       const query = (explicitTerm ?? searchTermRef.current).trim();
-      if (!query) {
+      if (!shouldTriggerRemoteSearch(query)) {
         searchGate.cancel();
         return;
       }
@@ -165,7 +252,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
       try {
         const result = await searchTenantObjects(client, query, visibleTypes);
-        if (!searchGate.isCurrent(requestId)) {
+        if (!searchGate.isCurrent(requestId) || !shouldTriggerRemoteSearch(searchTermRef.current)) {
           return;
         }
         dispatch({
@@ -173,7 +260,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
           result,
         });
       } catch (searchError) {
-        if (!searchGate.isCurrent(requestId)) {
+        if (!searchGate.isCurrent(requestId) || !shouldTriggerRemoteSearch(searchTermRef.current)) {
           return;
         }
         dispatch({
@@ -187,7 +274,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
   const setSearchTerm = useCallback(
     (searchTerm: string) => {
-      if (!searchTerm.trim()) {
+      if (!shouldTriggerRemoteSearch(searchTerm)) {
         searchGate.cancel();
       }
       dispatch({ type: 'setSearchTerm', searchTerm });
@@ -221,13 +308,10 @@ export function useTenantGraphWorkspace(client: GraphClient) {
       setDepth: (depth: number) => dispatch({ type: 'setDepth', depth }),
       setFocusDepth: (focusDepth: number) => dispatch({ type: 'setFocusDepth', focusDepth }),
       setInspectorTab: (tab: InspectorTab) => dispatch({ type: 'setInspectorTab', tab }),
-      setLayoutMode: (layoutMode: GraphLayoutMode) => dispatch({ type: 'setLayoutMode', layoutMode }),
       setOmniboxOpen: (open: boolean) => dispatch({ type: 'setOmniboxOpen', open }),
       setPathTarget: (targetId?: string) => dispatch({ type: 'setPathTarget', targetId }),
       setSearchTerm,
       setViewMode: (mode: WorkspaceViewMode) => dispatch({ type: 'setViewMode', mode }),
-      showMoreGraphObjects: () =>
-        dispatch({ type: 'showMoreGraph', total: derived.graphLimitResult.totalNodeCount }),
       showMoreResults: () => dispatch({ type: 'showMoreResults', total: derived.searchResults.length }),
       toggleLeftDrawer: (tab: Exclude<LeftDrawerTab, null>) => dispatch({ type: 'toggleLeftDrawer', tab }),
       toggleLegend: () => dispatch({ type: 'toggleLegend' }),

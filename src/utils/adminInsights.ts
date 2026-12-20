@@ -373,8 +373,8 @@ function tenantFindings(graph: TenantGraph): AdminFinding[] {
 
     if (node.type === 'appAssignment') {
       const targetEdges = graph.edges.filter((edge) => edge.source === node.id && edge.type === 'target');
-      const includedTargetEdges = targetEdges.filter((edge) => edge.metadata?.targetMode !== 'exclude');
-      const excludedTargetEdges = targetEdges.filter((edge) => edge.metadata?.targetMode === 'exclude');
+      const includedTargetEdges = targetEdges.filter((edge) => !isExclusionTargetEdge(edge));
+      const excludedTargetEdges = targetEdges.filter((edge) => isExclusionTargetEdge(edge));
       const hasBroadTarget = includedTargetEdges.some((edge) => isBroadTarget(nodes.get(edge.target)));
       const intent = metadataText(node, 'intent') ?? node.label;
       if (excludedTargetEdges.length > 0) {
@@ -580,8 +580,8 @@ function isRecentDate(value: string): boolean {
     return false;
   }
 
-  const days = Math.abs(Date.now() - timestamp) / 86_400_000;
-  return days <= recentChangeWindowDays;
+  const ageMs = Date.now() - timestamp;
+  return ageMs >= 0 && ageMs <= recentChangeWindowDays * 86_400_000;
 }
 
 function formatDate(value: string): string {

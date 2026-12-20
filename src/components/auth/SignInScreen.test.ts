@@ -44,6 +44,9 @@ describe('CSS ambient sign-in backdrop', () => {
     expect(html).toContain('+24 Devices');
     expect(html).toContain('+18 Policies');
     expect(html).toContain('ambient-flow');
+    expect(html).toContain('ambient-cursor-spotlight');
+    expect(html).toContain('ambient-tether-line');
+    expect(html).toContain('ambient-click-ripple');
     expect(html).toContain('Entra ID');
     expect(html).not.toContain('<canvas');
   });
