@@ -34,12 +34,17 @@ describe('landing access resources', () => {
 });
 
 describe('CSS ambient sign-in backdrop', () => {
-  it('renders lightweight CSS topology grid and glow without WebGL canvas', () => {
+  it('renders Vantage-style SVG tenant constellation with aggregate pills, CA rings, and signal flows without WebGL canvas', () => {
     const html = renderToStaticMarkup(createElement(AmbientGridBackground));
 
     expect(html).toContain('css-ambient-topology');
     expect(html).toContain('ambient-grid-layer');
     expect(html).toContain('ambient-topology-svg');
+    expect(html).toContain('ambient-node-hollow');
+    expect(html).toContain('+24 Devices');
+    expect(html).toContain('+18 Policies');
+    expect(html).toContain('ambient-flow');
+    expect(html).toContain('Entra ID');
     expect(html).not.toContain('<canvas');
   });
 });
