@@ -312,4 +312,31 @@ describe('sign-in investigation controller regressions (C2, H1, H2)', () => {
     expect(controller.getSnapshot().hasLoaded).toBe(true);
     controller.dispose();
   });
+
+  it('forwards AbortSignal to GraphClient.getPage and aborts it when switching subjects mid-load', async () => {
+    const first = deferred<{ value: GraphSignIn[] }>();
+    const signals: Array<AbortSignal | undefined> = [];
+    const client = mockGraphClient({
+      async getPage<T>(_path: string, _scopes?: string[], _version?: 'v1.0' | 'beta', options?: { signal?: AbortSignal }) {
+        signals.push(options?.signal);
+        return (await first.promise) as { value: T[] };
+      },
+    });
+
+    const controller = createSignInInvestigationController(client, { autoLoadDelayMs: 0 });
+    controller.setNode(userA, false);
+    const loadPromise = controller.load('replace');
+
+    expect(signals).toHaveLength(1);
+    expect(signals[0]).toBeDefined();
+    expect(signals[0]?.aborted).toBe(false);
+
+    controller.setNode(userB, false);
+    expect(signals[0]?.aborted).toBe(true);
+
+    first.reject(new DOMException('The operation was aborted.', 'AbortError'));
+    await loadPromise;
+    expect(controller.getSnapshot().error).toBeUndefined();
+    controller.dispose();
+  });
 });

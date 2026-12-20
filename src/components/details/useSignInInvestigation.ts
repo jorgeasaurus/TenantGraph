@@ -179,6 +179,7 @@ export function createSignInInvestigationController(
           top: pageSize,
         },
         mode === 'append' ? nextQueryState.nextLink : undefined,
+        controller.signal,
       );
 
       if (
