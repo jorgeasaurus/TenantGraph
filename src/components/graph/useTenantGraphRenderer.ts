@@ -15,7 +15,7 @@ import type { TenantEdge, TenantGraph, TenantNode } from '../../models/tenantGra
 import { useLazyRef } from '../../utils/useLazyRef';
 import { applyCameraPose, cameraPoseForGraph, cameraPoseForZone, fitCameraToGraph, type CameraPose } from './graphCamera';
 import type { GraphHoverTarget } from './graphHoverCopy';
-import { updateGraphLabels } from './graphLabelVisibility';
+import { updateGraphLabels, type GraphLabelTelemetry } from './graphLabelVisibility';
 import type { GraphZone } from './graphLayout';
 import { makeGraphPostProcessing } from './graphPostProcessing';
 import { buildTenantGraphScene, pointsForZone } from './tenantGraphSceneBuilder';
@@ -90,7 +90,14 @@ export function useTenantGraphRenderer({
   const illuminationRef = useRef<IlluminationFlight | undefined>(undefined);
   const labelProjectionRef = useLazyRef(() => new THREE.Vector3());
   const labelSpritesRef = useRef<THREE.Sprite[]>([]);
+  const labelTelemetryRef = useRef<GraphLabelTelemetry>({
+    fadedLabelCount: 0,
+    labelBoxes: [],
+    totalLabelCount: 0,
+    visibleLabelCount: 0,
+  });
   const labelVisibilityKeyRef = useRef('');
+  const graphCountsRef = useRef({ edgeCount: 0, nodeCount: 0 });
   const nodePickablesRef = useRef<THREE.Object3D[]>([]);
   const particleObjectsRef = useRef<THREE.Object3D[]>([]);
   const positionsRef = useLazyRef(() => new Map<string, THREE.Vector3>());
@@ -214,6 +221,7 @@ export function useTenantGraphRenderer({
     const scene = makeScene();
     const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 2000);
     const renderer = makeRenderer();
+    renderer.info.autoReset = false;
     container.appendChild(renderer.domElement);
     const postProcessing = makeGraphPostProcessing(renderer, scene, camera);
 
@@ -350,6 +358,76 @@ export function useTenantGraphRenderer({
     const timer = new THREE.Timer();
     timer.connect(document);
     let frame = 0;
+    let frameCount = 0;
+    const debugTelemetry = Object.freeze({
+      get cameraDistance() {
+        return Math.round(camera.position.distanceTo(controls.target) * 100) / 100;
+      },
+      get canvasHeight() {
+        return container.clientHeight;
+      },
+      get canvasWidth() {
+        return container.clientWidth;
+      },
+      get edgeCount() {
+        return graphCountsRef.current.edgeCount;
+      },
+      get fadedLabelCount() {
+        return labelTelemetryRef.current.fadedLabelCount;
+      },
+      get frameCount() {
+        return frameCount;
+      },
+      get geometries() {
+        return renderer.info.memory.geometries;
+      },
+      get labelBoxes() {
+        return labelTelemetryRef.current.labelBoxes.map((box) => Object.freeze({ ...box }));
+      },
+      get lines() {
+        return renderer.info.render.lines;
+      },
+      get nodeCount() {
+        return graphCountsRef.current.nodeCount;
+      },
+      get points() {
+        return renderer.info.render.points;
+      },
+      get renderCalls() {
+        return renderer.info.render.calls;
+      },
+      get renderer() {
+        return Object.freeze({
+          info: Object.freeze({
+            memory: Object.freeze({
+              geometries: renderer.info.memory.geometries,
+              textures: renderer.info.memory.textures,
+            }),
+            render: Object.freeze({
+              calls: renderer.info.render.calls,
+              frame: renderer.info.render.frame,
+              lines: renderer.info.render.lines,
+              points: renderer.info.render.points,
+              triangles: renderer.info.render.triangles,
+            }),
+          }),
+        });
+      },
+      get textures() {
+        return renderer.info.memory.textures;
+      },
+      get totalLabelCount() {
+        return labelTelemetryRef.current.totalLabelCount;
+      },
+      get triangles() {
+        return renderer.info.render.triangles;
+      },
+      get visibleLabelCount() {
+        return labelTelemetryRef.current.visibleLabelCount;
+      },
+    });
+    window.__TENANT_GRAPH_DEBUG__ = debugTelemetry;
+
     const animate = (timestamp?: number) => {
       timer.update(timestamp);
       const elapsed = timer.getElapsed();
@@ -364,7 +442,7 @@ export function useTenantGraphRenderer({
       const labelVisibilityKey = graphLabelVisibilityKey(container, camera, controls, hoverNodeIdRef.current);
       if (labelVisibilityKey !== labelVisibilityKeyRef.current) {
         labelVisibilityKeyRef.current = labelVisibilityKey;
-        updateGraphLabels(
+        labelTelemetryRef.current = updateGraphLabels(
           labelSpritesRef.current,
           camera,
           controls,
@@ -373,12 +451,17 @@ export function useTenantGraphRenderer({
           labelProjectionRef.current,
         );
       }
+      renderer.info.reset();
       postProcessing.render();
+      frameCount += 1;
       frame = window.requestAnimationFrame(animate);
     };
     frame = window.requestAnimationFrame(animate);
 
     return () => {
+      if (window.__TENANT_GRAPH_DEBUG__ === debugTelemetry) {
+        delete window.__TENANT_GRAPH_DEBUG__;
+      }
       window.cancelAnimationFrame(frame);
       timer.dispose();
       if (hoverFrame) {
@@ -419,10 +502,17 @@ export function useTenantGraphRenderer({
     });
 
     scene.add(renderedGraph.group);
+    graphCountsRef.current = { edgeCount: graph.edges.length, nodeCount: graph.nodes.length };
     edgePickablesRef.current = renderedGraph.edgePickables;
     flowObjectsRef.current = renderedGraph.flowObjects;
     focusPointRef.current = renderedGraph.focusPoint;
     labelSpritesRef.current = renderedGraph.labelSprites;
+    labelTelemetryRef.current = {
+      fadedLabelCount: 0,
+      labelBoxes: [],
+      totalLabelCount: renderedGraph.labelSprites.length,
+      visibleLabelCount: 0,
+    };
     labelVisibilityKeyRef.current = '';
     nodePickablesRef.current = renderedGraph.nodePickables;
     particleObjectsRef.current = renderedGraph.particleObjects;

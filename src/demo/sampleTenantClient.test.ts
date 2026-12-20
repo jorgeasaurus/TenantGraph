@@ -6,7 +6,8 @@ import { tenantNodeTypes } from '../models/tenantGraph';
 import { sampleGuideSteps } from '../components/demo/sampleGuideSteps';
 import { sampleAppIconSources } from './sampleAppIcons';
 import { sampleGroups, sampleManagedDevices, sampleMobileApps, sampleUserPhotoDataUrl } from './sampleTenantData';
-import { sampleTenantClient } from './sampleTenantClient';
+import { sampleTenantClient, stressTenantClient } from './sampleTenantClient';
+import { stressAssignmentsByOwnerId } from './stressTenantData';
 
 describe('sample tenant client', () => {
   it('loads a representative overview without Microsoft Graph', async () => {
@@ -172,5 +173,64 @@ describe('sample tenant guide', () => {
     for (const step of targetedSteps) {
       expect(step.scrollBlock).toBe('center');
     }
+  });
+});
+
+describe('stress tenant client', () => {
+  it('loads a deterministic stress overview with >=250 nodes and >=500 edges', async () => {
+    const first = await loadTenantOverview(stressTenantClient);
+    const second = await loadTenantOverview(stressTenantClient);
+
+    expect(first.warnings).toEqual([]);
+    expect(first.graph.nodes.length).toBeGreaterThanOrEqual(250);
+    expect(first.graph.edges.length).toBeGreaterThanOrEqual(500);
+    expect(first.graph.nodes.map((node) => node.id)).toEqual(second.graph.nodes.map((node) => node.id));
+    expect(first.graph.edges.map((edge) => edge.id)).toEqual(second.graph.edges.map((edge) => edge.id));
+  });
+
+  it('includes high-fan-out hubs, inclusions, exclusions, assignment filters, and blocked CA sign-ins', async () => {
+    const overview = await loadTenantOverview(stressTenantClient);
+    const app = overview.graph.nodes.find((node) => node.id === 'app:stress-app-01');
+    const policy = overview.graph.nodes.find((node) => node.id === 'compliancePolicy:stress-comp-01');
+    const largeGroup = overview.graph.nodes.find((node) => node.id === 'group:stress-grp-all-corp-users');
+    const user = overview.graph.nodes.find((node) => node.id === 'user:stress-user-01');
+
+    if (!app || !policy || !largeGroup || !user || user.type !== 'user') {
+      throw new Error('Expected stress tenant anchor objects were not found.');
+    }
+
+    const appExpanded = await expandTenantNode(stressTenantClient, app, 1);
+    const policyExpanded = await expandTenantNode(stressTenantClient, policy, 1);
+    const groupExpanded = await expandTenantNode(stressTenantClient, largeGroup, 1);
+
+    expect(appExpanded.graph.nodes.map((node) => node.id)).toContain('group:all-users');
+    expect(appExpanded.graph.edges.map((edge) => edge.type)).toEqual(
+      expect.arrayContaining(['assignment', 'target', 'filteredBy']),
+    );
+    expect(policyExpanded.graph.nodes.map((node) => node.id)).toContain('group:all-devices');
+    expect(groupExpanded.graph.edges.filter((edge) => edge.type === 'member').length).toBeGreaterThanOrEqual(30);
+
+    const allAssignmentTargets = Object.values(stressAssignmentsByOwnerId)
+      .flat()
+      .map((item) => (item.target as Record<string, unknown>)?.['@odata.type']);
+    expect(allAssignmentTargets).toEqual(
+      expect.arrayContaining([
+        '#microsoft.graph.allLicensedUsersAssignmentTarget',
+        '#microsoft.graph.allDevicesAssignmentTarget',
+        '#microsoft.graph.groupAssignmentTarget',
+        '#microsoft.graph.exclusionGroupAssignmentTarget',
+      ]),
+    );
+
+    const signIns = await loadSignInLogs(stressTenantClient, {
+      caFilter: 'failed',
+      includePolicyDetails: true,
+      node: { ...user, type: 'user' as const },
+      rangeDays: 7,
+      resultFilter: 'failure',
+      top: 25,
+    });
+    expect(signIns.events.length).toBeGreaterThanOrEqual(1);
+    expect(signIns.events[0]?.ca.blockingPolicies.length).toBeGreaterThanOrEqual(1);
   });
 });

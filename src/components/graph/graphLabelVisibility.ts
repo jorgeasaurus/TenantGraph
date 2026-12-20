@@ -9,6 +9,23 @@ export type GraphLabelData = {
   selected: boolean;
 };
 
+export type GraphLabelBox = {
+  faded: boolean;
+  height: number;
+  nodeId: string;
+  opacity: number;
+  width: number;
+  x: number;
+  y: number;
+};
+
+export type GraphLabelTelemetry = {
+  fadedLabelCount: number;
+  labelBoxes: GraphLabelBox[];
+  totalLabelCount: number;
+  visibleLabelCount: number;
+};
+
 export function updateGraphLabels(
   labels: THREE.Sprite[],
   camera: THREE.PerspectiveCamera,
@@ -16,9 +33,14 @@ export function updateGraphLabels(
   renderer: THREE.WebGLRenderer,
   hoverNodeId: string | undefined,
   scratchVector = new THREE.Vector3(),
-): void {
+): GraphLabelTelemetry {
   if (labels.length === 0) {
-    return;
+    return {
+      fadedLabelCount: 0,
+      labelBoxes: [],
+      totalLabelCount: 0,
+      visibleLabelCount: 0,
+    };
   }
 
   const distance = camera.position.distanceTo(controls.target);
@@ -60,6 +82,7 @@ export function updateGraphLabels(
   const accepted: Array<{ height: number; width: number; x: number; y: number }> = [];
   const visibleIds = new Set<string>();
   const fadedIds = new Set<string>();
+  const labelBoxes: GraphLabelBox[] = [];
 
   for (const candidate of sortedCandidates) {
     const screen = scratchVector.copy(candidate.label.position).project(camera);
@@ -74,8 +97,20 @@ export function updateGraphLabels(
     if ((!collides && !labelBudgetReached) || candidate.selected || candidate.hovered) {
       accepted.push(box);
       visibleIds.add(candidate.data.nodeId);
+      labelBoxes.push({
+        ...box,
+        faded: false,
+        nodeId: candidate.data.nodeId,
+        opacity: candidate.selected ? 1 : 0.88,
+      });
     } else {
       fadedIds.add(candidate.data.nodeId);
+      labelBoxes.push({
+        ...box,
+        faded: true,
+        nodeId: candidate.data.nodeId,
+        opacity: 0.16,
+      });
     }
   }
 
@@ -93,6 +128,13 @@ export function updateGraphLabels(
       label.visible = false;
     }
   }
+
+  return {
+    fadedLabelCount: fadedIds.size,
+    labelBoxes,
+    totalLabelCount: labels.length,
+    visibleLabelCount: visibleIds.size,
+  };
 }
 
 export function boxesOverlap(

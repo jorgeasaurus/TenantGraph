@@ -6,26 +6,38 @@ import { AppShell } from './components/layout/AppShell';
 import { adminConsentUrl, hasMsalConfig, missingEnvVars } from './auth/msal';
 import { signOutWithMicrosoft } from './auth/signOut';
 import { createGraphClient } from './graph/client';
-import { sampleTenantClient } from './demo/sampleTenantClient';
+import { sampleTenantClient, stressTenantClient } from './demo/sampleTenantClient';
+
+type DemoTenantMode = 'none' | 'sample' | 'stress';
 
 export default function App() {
-  const [sampleMode, setSampleMode] = useState(() => sampleTenantRequested());
+  const [demoMode, setDemoMode] = useState<DemoTenantMode>(() => requestedDemoTenantMode());
   const openSampleTenant = () => {
-    setSampleTenantUrlState(true);
-    setSampleMode(true);
+    setDemoTenantUrlState('sample');
+    setDemoMode('sample');
   };
-  const closeSampleTenant = () => {
-    setSampleTenantUrlState(false);
-    setSampleMode(false);
+  const closeDemoTenant = () => {
+    setDemoTenantUrlState('none');
+    setDemoMode('none');
   };
 
-  if (sampleMode) {
+  if (demoMode === 'stress') {
+    return (
+      <AppShell
+        accountName="Stress tenant / Contoso Global"
+        client={stressTenantClient}
+        onSignOut={closeDemoTenant}
+      />
+    );
+  }
+
+  if (demoMode === 'sample') {
     return (
       <AppShell
         accountName="Sample tenant / Lumon"
         client={sampleTenantClient}
         isSampleTenant
-        onSignOut={closeSampleTenant}
+        onSignOut={closeDemoTenant}
       />
     );
   }
@@ -52,16 +64,28 @@ export default function App() {
   );
 }
 
-function sampleTenantRequested(): boolean {
-  return new URLSearchParams(window.location.search).get('sampleTenant') === '1';
+function requestedDemoTenantMode(): DemoTenantMode {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('stressTenant') === '1') {
+    return 'stress';
+  }
+  if (params.get('sampleTenant') === '1') {
+    return 'sample';
+  }
+  return 'none';
 }
 
-function setSampleTenantUrlState(enabled: boolean): void {
+function setDemoTenantUrlState(mode: DemoTenantMode): void {
   const url = new URL(window.location.href);
-  if (enabled) {
+  if (mode === 'sample') {
     url.searchParams.set('sampleTenant', '1');
+    url.searchParams.delete('stressTenant');
+  } else if (mode === 'stress') {
+    url.searchParams.set('stressTenant', '1');
+    url.searchParams.delete('sampleTenant');
   } else {
     url.searchParams.delete('sampleTenant');
+    url.searchParams.delete('stressTenant');
   }
   window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
 }
