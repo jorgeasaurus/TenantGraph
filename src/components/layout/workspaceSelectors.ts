@@ -32,18 +32,18 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
   const graphLimitResult = limitTenantGraph(uncappedVisibleGraph, state.graphObjectLimit, state.selectedNodeId);
   const visibleGraph = graphLimitResult.graph;
   const selectedNode = state.graph.nodes.find((node) => node.id === state.selectedNodeId);
-  const selectedEdge = visibleGraph.edges.find((edge) => edge.id === state.selectedEdgeId);
+  const selectedEdge = uncappedVisibleGraph.edges.find((edge) => edge.id === state.selectedEdgeId);
   const pathSourceNode =
     (state.pinnedPathSourceId
       ? state.graph.nodes.find((node) => node.id === state.pinnedPathSourceId)
       : undefined) ?? selectedNode;
-  const readablePathTargetCandidates = buildReadablePathCandidates(visibleGraph, pathSourceNode);
+  const readablePathTargetCandidates = buildReadablePathCandidates(uncappedVisibleGraph, pathSourceNode);
   const adminImpact = analyzeAdminImpact(state.graph, selectedNode);
   const tenantHygiene = analyzeAdminImpact(state.graph, undefined);
   const resolvedPathTargetId = readablePathTargetCandidates.some((candidate) => candidate.id === state.pathTargetId)
     ? state.pathTargetId
     : readablePathTargetCandidates[0]?.id;
-  const readablePath = explainReadablePath(visibleGraph, pathSourceNode?.id, resolvedPathTargetId);
+  const readablePath = explainReadablePath(uncappedVisibleGraph, pathSourceNode?.id, resolvedPathTargetId);
   const localResults = searchLocalNodes(state.graph, state.searchTerm).filter((node) => visibleTypes.has(node.type));
   const filteredRemoteResults = filterNodesByVisibleTypes(state.remoteResults, visibleTypes);
   const searchResults = prioritizeSearchResults(

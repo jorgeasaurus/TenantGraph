@@ -337,23 +337,24 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
     state.omniboxOpen,
   ]);
 
-  const graphLimitOverlay = useMemo(
-    () =>
-      derived.graphLimitResult.hiddenNodeCount > 0 ? (
-        <div className="state-banner graph-limit-state">
-          Showing {derived.visibleGraph.nodes.length} of {derived.graphLimitResult.totalNodeCount} loaded objects.
-          <button type="button" onClick={actions.showMoreGraphObjects}>
-            Load More Objects
-          </button>
-        </div>
-      ) : null,
-    [
-      actions.showMoreGraphObjects,
-      derived.graphLimitResult.hiddenNodeCount,
-      derived.graphLimitResult.totalNodeCount,
-      derived.visibleGraph.nodes.length,
-    ],
-  );
+  const inspectorExpansion = useMemo(() => {
+    const base = derived.selectedExpansion;
+    if (
+      derived.selectedNode &&
+      !base.canExpand &&
+      canvasStats &&
+      !canvasStats.selectedCanvasExpanded &&
+      derived.uncappedVisibleGraph.edges.some(
+        (edge) => edge.source === derived.selectedNode?.id || edge.target === derived.selectedNode?.id,
+      )
+    ) {
+      return {
+        canExpand: true,
+        label: 'Expand on canvas',
+      };
+    }
+    return base;
+  }, [canvasStats, derived.selectedExpansion, derived.selectedNode, derived.uncappedVisibleGraph.edges]);
 
   return (
     <div className="app-shell canvas-first-shell" ref={shellRef}>
@@ -400,7 +401,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
               {state.error}
             </div>
           )}
-          {!state.loading && derived.visibleGraph.nodes.length === 0 && (
+          {!state.loading && derived.uncappedVisibleGraph.nodes.length === 0 && (
             <div className="empty-state">
               <h2>No graph data</h2>
               <p>Press {shortcutHint} to search for an Intune object or reset active filters.</p>
@@ -416,7 +417,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             activePathNodeIds={activePathNodeIds}
             centralNodeId={state.centralNodeId}
             data-guide="graph-canvas"
-            graph={derived.visibleGraph}
+            graph={derived.uncappedVisibleGraph}
             layoutMode={effectiveLayoutMode}
             selectedEdgeId={state.selectedEdgeId}
             selectedNodeId={state.selectedNodeId}
@@ -430,19 +431,20 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             }}
             onOpenInspector={() => actions.openInspector()}
             onSelectEdge={actions.selectEdge}
-            onSelectNode={(nodeId) => actions.selectNode(nodeId, { openInspector: true })}
+            onSelectNode={(nodeId, options) =>
+              actions.selectNode(nodeId, { openInspector: options?.openInspector ?? true })
+            }
           />
           <GraphOverlays
             activeFilterCount={derived.activeFilterCount}
             canCenterSelected={Boolean(state.selectedNodeId && state.selectedNodeId !== state.centralNodeId)}
-            edgeCount={canvasStats?.edgeCount ?? derived.visibleGraph.edges.length}
+            edgeCount={canvasStats?.edgeCount ?? derived.uncappedVisibleGraph.edges.length}
             hygieneCriticalCount={derived.hygieneCounts.critical}
             hygieneWarningCount={derived.hygieneCounts.warning}
-            leftStackTop={graphLimitOverlay}
             legendOpen={state.legendOpen}
             loading={Boolean(state.loading || state.busyNodeId)}
-            nodeCount={canvasStats?.nodeCount ?? derived.visibleGraph.nodes.length}
-            totalNodeCount={derived.graphLimitResult.totalNodeCount}
+            nodeCount={canvasStats?.nodeCount ?? derived.uncappedVisibleGraph.nodes.length}
+            totalNodeCount={derived.uncappedVisibleGraph.nodes.length}
             onCenterSelected={() => state.selectedNodeId && actions.centerOnNode(state.selectedNodeId)}
             onFitGraph={() => canvasRef.current?.fitView()}
             onOpenHygiene={() => actions.toggleLeftDrawer('hygiene')}
@@ -507,8 +509,8 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             client={client}
             depth={state.depth}
             edge={derived.selectedEdge}
-            expansion={derived.selectedExpansion}
-            graph={derived.visibleGraph}
+            expansion={inspectorExpansion}
+            graph={derived.uncappedVisibleGraph}
             impactMetrics={derived.selectedImpact}
             path={derived.readablePath}
             pathCandidates={derived.readablePathTargetCandidates}

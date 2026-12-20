@@ -51,6 +51,7 @@ export type TenantGraphCanvasStats = {
   deferredCount: number;
   edgeCount: number;
   nodeCount: number;
+  selectedCanvasExpanded: boolean;
 };
 
 export type TenantGraphCanvasProps = {
@@ -67,7 +68,7 @@ export type TenantGraphCanvasProps = {
   onExpandNode?: (nodeId: string) => void;
   onOpenInspector?: () => void;
   onSelectEdge: (edgeId: string) => void;
-  onSelectNode: (nodeId: string) => void;
+  onSelectNode: (nodeId: string, options?: { openInspector?: boolean }) => void;
 };
 
 type SimLink = SimulationLinkDatum<SvgGNode> & {
@@ -220,6 +221,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   const viewInitRef = useRef(false);
   const dragRef = useRef<DragState | null>(null);
   const lastClickRef = useRef({ key: '', t: 0 });
+  const lastExpandRef = useRef({ key: '', t: 0 });
   const lastBgTapRef = useRef({ t: 0, x: 0, y: 0 });
   const pointersRef = useRef(new Map<number, { touch: boolean; x: number; y: number }>());
   const coarseRef = useRef(false);
@@ -503,12 +505,19 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
 
   const handleExpand = useCallback(
     (nodeKey: string) => {
+      const now = performance.now();
+      const prev = lastExpandRef.current;
+      if (prev.key === nodeKey && now - prev.t < 150) {
+        return;
+      }
+      lastExpandRef.current = { key: nodeKey, t: now };
+
       const node = store.nodes.get(nodeKey);
       if (!node || node.type !== 'object') {
         return;
       }
       const res = store.expandObjectNode(nodeKey, cbRef.current.graph, { ignorePruned: true });
-      if (res.added > 0 || res.deferred > 0) {
+      if (res.added > 0 || res.deferred > 0 || node.expanded) {
         bump();
       }
       cbRef.current.onExpandNode?.(nodeKey);
@@ -651,7 +660,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     linkForce
       .distance((link) => {
         if (colTargets?.has(link.edge.a) && colTargets?.has(link.edge.b)) {
-          return 150;
+          return 185;
         }
         return 86 + Math.min(170, Math.sqrt(link.fan) * 12);
       })
@@ -764,13 +773,16 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   useEffect(() => {
     const aggregates = store.aggregateNodes();
     const deferredCount = aggregates.reduce((sum, agg) => sum + agg.remaining.length, 0);
+    const selectedObj = selectedNodeId ? store.nodes.get(selectedNodeId) : undefined;
+    const selectedCanvasExpanded = Boolean(selectedObj?.type === 'object' && selectedObj.expanded);
     cbRef.current.onCanvasStatsChange?.({
       aggregateCount: aggregates.length,
       deferredCount,
       edgeCount: store.edges.size,
       nodeCount: store.objectCount(),
+      selectedCanvasExpanded,
     });
-  }, [store, version]);
+  }, [selectedNodeId, store, version]);
 
   // ---- DEV-only debug telemetry (never exposed in production builds) ------------------------
   const totalLoadedNodes = graph.nodes.length;
@@ -1119,7 +1131,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     nodeEls.current.get(drag.key)?.focus({ preventScroll: true });
     const now = performance.now();
     const last = lastClickRef.current;
-    if (last.key === drag.key && now - last.t < (drag.touch ? 380 : 320)) {
+    if (last.key === drag.key && now - last.t < (drag.touch ? 480 : 550)) {
       lastClickRef.current = { key: '', t: 0 };
       if (node.type === 'object') {
         handleExpand(node.key);
@@ -1132,6 +1144,19 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       handleRevealAggregate(node.key);
     } else {
       c.onSelectNode(node.key);
+    }
+  };
+
+  const onDoubleClick = (event: MouseEvent<SVGSVGElement>) => {
+    const nodeEl = (event.target as Element).closest('[data-node]');
+    const key = nodeEl?.getAttribute('data-node');
+    if (!key) {
+      return;
+    }
+    const node = store.nodes.get(key);
+    if (node?.type === 'object') {
+      event.preventDefault();
+      handleExpand(node.key);
     }
   };
 
@@ -1175,28 +1200,39 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   // ---- Keyboard navigation on <svg> ---------------------------------------------------------
   const cycleNeighbor = useCallback(
     (step: 1 | -1, focusedKey: string | null) => {
-      const anchorKey = focusedKey ?? cbRef.current.selectedNodeId ?? store.focusKey;
-      const objNodes = store.objectNodes();
-      if (objNodes.length === 0) {
+      const currentKey = focusedKey ?? cbRef.current.selectedNodeId ?? store.focusKey;
+      const anchor = store.focusKey && store.nodes.has(store.focusKey) ? store.focusKey : currentKey;
+      const ordered: string[] = [];
+      const seen = new Set<string>();
+      const push = (key: string | null | undefined) => {
+        if (key && !seen.has(key) && store.nodes.has(key)) {
+          seen.add(key);
+          ordered.push(key);
+        }
+      };
+
+      if (anchor) {
+        push(anchor);
+        for (const nb of store.neighbours(anchor)) {
+          push(nb);
+        }
+      }
+      for (const node of store.nodes.values()) {
+        push(node.key);
+      }
+      if (ordered.length === 0) {
         return;
       }
 
-      let pool: string[] = [];
-      if (anchorKey && store.nodes.has(anchorKey)) {
-        pool = [...store.neighbours(anchorKey)].filter((k) => k !== anchorKey && store.nodes.has(k));
-      }
-      if (pool.length === 0) {
-        pool = objNodes.map((n) => n.key);
-      }
-      const currentIdx = focusedKey ? pool.indexOf(focusedKey) : -1;
-      const nextKey = pool[(currentIdx + step + pool.length) % pool.length];
+      const currentIdx = currentKey ? ordered.indexOf(currentKey) : -1;
+      const nextKey = ordered[(currentIdx + step + ordered.length) % ordered.length];
       if (!nextKey) {
         return;
       }
       const nextNode = store.nodes.get(nextKey);
       nodeEls.current.get(nextKey)?.focus({ preventScroll: true });
       if (nextNode?.type === 'object') {
-        cbRef.current.onSelectNode(nextNode.key);
+        cbRef.current.onSelectNode(nextNode.key, { openInspector: false });
       }
     },
     [store],
@@ -1343,6 +1379,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
+        onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
         onKeyDown={onKeyDown}
         onPointerLeave={() => setHoverTarget(null)}

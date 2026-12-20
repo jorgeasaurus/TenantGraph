@@ -1051,9 +1051,9 @@ export function buildCausalHighlight(
       }
     }
 
-    // Left-to-right columns: Actors (1) -> Sign-in Event (2) -> Cloud App / CA Policy (3 / 4)
+    // Left-to-right columns: Actors (1) -> Sign-in Event (2) -> Cloud App (3) -> CA Policy (4)
     const placeColumn = (keys: string[], x: number, stepNum: number) => {
-      const gap = 96;
+      const gap = 104;
       const startY = -((keys.length - 1) * gap) / 2;
       keys.forEach((key, idx) => {
         columnTargets.set(key, { x, y: startY + idx * gap });
@@ -1077,17 +1077,21 @@ export function buildCausalHighlight(
     });
 
     if (actors.length > 0) {
-      placeColumn(actors, -250, 1);
+      placeColumn(actors, -300, 1);
     }
-    columnTargets.set(primarySignIn.key, { x: -75, y: 0 });
+    columnTargets.set(primarySignIn.key, { x: -105, y: 0 });
     steps.set(primarySignIn.key, actors.length > 0 ? 2 : 1);
 
     const signInStep = steps.get(primarySignIn.key) ?? 1;
     if (resources.length > 0) {
-      placeColumn(resources, 110, signInStep + 1);
+      placeColumn(resources, 100, signInStep + 1);
     }
     if (policies.length > 0) {
-      placeColumn(policies, resources.length > 0 ? 280 : 130, signInStep + (resources.length > 0 ? 2 : 1));
+      placeColumn(
+        policies,
+        resources.length > 0 ? 320 : 140,
+        signInStep + (resources.length > 0 ? 2 : 1),
+      );
     }
 
     return { nodes, edges, steps, edgeLabels, columnTargets };
