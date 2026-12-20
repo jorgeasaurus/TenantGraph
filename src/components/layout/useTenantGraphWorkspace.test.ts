@@ -3,8 +3,13 @@ import { classifyConditionalAccess } from '../../graph/signInLogs';
 import type { SignInEvent } from '../../models/signInLog';
 import { initialWorkspaceState, workspaceReducer } from './useTenantGraphWorkspace';
 
-describe('workspace reset', () => {
-  it('restores original overview defaults and reselects the signed-in user', () => {
+describe('workspace canvas-first defaults and reset', () => {
+  it('starts canvas-first with drawers closed and restores overview defaults on reset', () => {
+    const initial = initialWorkspaceState();
+    expect(initial.inspectorOpen).toBe(false);
+    expect(initial.leftDrawerTab).toBeNull();
+    expect(initial.omniboxOpen).toBe(false);
+
     const overview = {
       graph: {
         nodes: [
@@ -24,7 +29,11 @@ describe('workspace reset', () => {
       permissionError: 'partial access',
     };
 
-    let state = workspaceReducer(initialWorkspaceState(), { type: 'overviewLoaded', result: overview });
+    let state = workspaceReducer(initial, { type: 'overviewLoaded', result: overview });
+    expect(state.inspectorOpen).toBe(false);
+    expect(state.focusHistory).toHaveLength(1);
+    expect(state.focusHistoryIndex).toBe(0);
+
     state = workspaceReducer(state, { type: 'setSearchTerm', searchTerm: 'portal' });
     state = workspaceReducer(state, { type: 'searchLoaded', result: searchResult });
     state = workspaceReducer(state, { type: 'selectNode', nodeId: 'device:one' });
@@ -37,6 +46,7 @@ describe('workspace reset', () => {
     state = workspaceReducer(state, { type: 'showMoreResults', total: 60 });
 
     expect(state.selectedNodeId).toBe('device:one');
+    expect(state.inspectorOpen).toBe(true);
     expect(state.searchTerm).toBe('portal');
     expect(state.typeFilter.user).toBe(false);
     expect(state.relationshipFilter.blockedBy).toBe(false);
@@ -53,6 +63,7 @@ describe('workspace reset', () => {
     expect(state.selectedNodeId).toBeUndefined();
     expect(state.centralNodeId).toBeUndefined();
     expect(state.selectedEdgeId).toBeUndefined();
+    expect(state.inspectorOpen).toBe(false);
     expect(state.graphObjectLimit).toBe(180);
     expect(state.resultLimit).toBe(30);
     expect(state.warnings).toEqual([]);
@@ -62,7 +73,71 @@ describe('workspace reset', () => {
 
     expect(state.selectedNodeId).toBe('user:me');
     expect(state.centralNodeId).toBe('user:me');
+    expect(state.inspectorOpen).toBe(false);
     expect(state.graph.nodes.map((node) => node.id)).toEqual(['user:me', 'device:one']);
+  });
+});
+
+describe('workspace focus history and pinned path', () => {
+  it('navigates back and forward through focus history', () => {
+    const overview = {
+      graph: {
+        nodes: [
+          { id: 'user:me', type: 'user' as const, label: 'Mark Scout' },
+          { id: 'device:one', type: 'device' as const, label: 'MDR-WIN-01' },
+          { id: 'app:kier', type: 'app' as const, label: 'Kier Keeper' },
+        ],
+        edges: [],
+      },
+      warnings: [],
+    };
+
+    let state = workspaceReducer(initialWorkspaceState(), { type: 'overviewLoaded', result: overview });
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'device:one' });
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'app:kier' });
+
+    expect(state.focusHistory.map((h) => h.label)).toEqual(['Tenant overview', 'MDR-WIN-01', 'Kier Keeper']);
+    expect(state.focusHistoryIndex).toBe(2);
+
+    state = workspaceReducer(state, { type: 'navigateBack' });
+    expect(state.selectedNodeId).toBe('device:one');
+    expect(state.focusHistoryIndex).toBe(1);
+
+    state = workspaceReducer(state, { type: 'navigateBack' });
+    expect(state.selectedNodeId).toBe('user:me');
+    expect(state.inspectorOpen).toBe(false);
+    expect(state.focusHistoryIndex).toBe(0);
+
+    state = workspaceReducer(state, { type: 'navigateForward' });
+    expect(state.selectedNodeId).toBe('device:one');
+    expect(state.inspectorOpen).toBe(true);
+    expect(state.focusHistoryIndex).toBe(1);
+  });
+
+  it('preserves pinned path when stepping into an intermediate path node', () => {
+    const overview = {
+      graph: {
+        nodes: [
+          { id: 'user:me', type: 'user' as const, label: 'Mark Scout' },
+          { id: 'group:mdr', type: 'group' as const, label: 'Macrodata Refinement' },
+          { id: 'app:kier', type: 'app' as const, label: 'Kier Keeper' },
+        ],
+        edges: [],
+      },
+      warnings: [],
+    };
+
+    let state = workspaceReducer(initialWorkspaceState(), { type: 'overviewLoaded', result: overview });
+    state = workspaceReducer(state, { type: 'pinPath', sourceId: 'user:me', targetId: 'app:kier' });
+    expect(state.inspectorTab).toBe('path');
+    expect(state.pinnedPathSourceId).toBe('user:me');
+    expect(state.pathTargetId).toBe('app:kier');
+
+    state = workspaceReducer(state, { type: 'focusPathStep', nodeId: 'group:mdr' });
+    expect(state.selectedNodeId).toBe('group:mdr');
+    expect(state.pinnedPathSourceId).toBe('user:me');
+    expect(state.pathTargetId).toBe('app:kier');
+    expect(state.inspectorTab).toBe('path');
   });
 });
 
@@ -95,7 +170,7 @@ describe('workspace cluster focus', () => {
 });
 
 describe('workspace sign-in projection', () => {
-  it('selects the clicked failure event instead of an earlier successful sign-in projection', () => {
+  it('selects the clicked failure event and stays in sign-ins tab + flow mode', () => {
     const overview = {
       graph: {
         nodes: [{ id: 'user:jorge-id', type: 'user' as const, label: 'Jorge Suarez', subtitle: 'jorge@example.com' }],
@@ -124,6 +199,8 @@ describe('workspace sign-in projection', () => {
     );
     expect(state.selectedNodeId).toBe('signInEvent:failure-1');
     expect(state.centralNodeId).toBe('signInEvent:failure-1');
+    expect(state.inspectorTab).toBe('signins');
+    expect(state.viewMode).toBe('flow');
   });
 });
 

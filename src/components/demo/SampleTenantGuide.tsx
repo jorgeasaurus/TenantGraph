@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
 import { sampleGuideSteps } from './sampleGuideSteps';
 
@@ -17,13 +17,30 @@ type SampleTenantGuideProps = {
 export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<TargetRect>();
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const step = sampleGuideSteps[stepIndex];
 
   useEffect(() => {
-    if (open) {
-      setStepIndex(0);
+    if (!open) {
+      return undefined;
     }
-  }, [open]);
+    setStepIndex(0);
+    const frame = window.requestAnimationFrame(() => {
+      closeButtonRef.current?.focus();
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
 
   useLayoutEffect(() => {
     if (!open || !step?.target) {
@@ -53,34 +70,11 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
       });
     };
 
-    let animationFrameId: number | undefined;
-    let settleTimerId: number | undefined;
-    const scrollBlock = 'scrollBlock' in step ? step.scrollBlock : undefined;
-    if (scrollBlock) {
-      const target = document.querySelector<HTMLElement>(step.target);
-      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const scrollBehavior: ScrollBehavior = reduceMotion || window.innerWidth <= 980 ? 'auto' : 'smooth';
-      target?.scrollIntoView({
-        behavior: scrollBehavior,
-        block: scrollBlock,
-        inline: 'nearest',
-      });
-
-      animationFrameId = window.requestAnimationFrame(updateTarget);
-      settleTimerId = window.setTimeout(updateTarget, scrollBehavior === 'smooth' ? 650 : 80);
-    }
-
     updateTarget();
     window.addEventListener('resize', updateTarget);
     window.addEventListener('scroll', updateTarget, true);
 
     return () => {
-      if (animationFrameId !== undefined) {
-        window.cancelAnimationFrame(animationFrameId);
-      }
-      if (settleTimerId !== undefined) {
-        window.clearTimeout(settleTimerId);
-      }
       window.removeEventListener('resize', updateTarget);
       window.removeEventListener('scroll', updateTarget, true);
     };
@@ -93,7 +87,7 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
   const lastStep = stepIndex === sampleGuideSteps.length - 1;
 
   return (
-    <div className="sample-guide" aria-live="polite">
+    <div className="sample-guide" role="dialog" aria-modal="true" aria-label="Sample tenant guide">
       {targetRect && (
         <div
           className="sample-guide-target"
@@ -105,13 +99,13 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
           }}
         />
       )}
-      <section key={step.id} className="sample-guide-panel" aria-label="Sample tenant guide">
+      <section key={step.id} className="sample-guide-panel" aria-live="polite">
         <div className="sample-guide-heading">
           <span>
             Step {stepIndex + 1} of {sampleGuideSteps.length}
           </span>
-          <button type="button" aria-label="Close sample guide" onClick={onClose}>
-            <X size={15} />
+          <button ref={closeButtonRef} type="button" aria-label="Close sample guide" onClick={onClose}>
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
         <h2>{step.title}</h2>
@@ -127,7 +121,7 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
             onClick={() => setStepIndex((current) => Math.max(0, current - 1))}
             disabled={stepIndex === 0}
           >
-            <ArrowLeft size={14} />
+            <ArrowLeft size={14} aria-hidden="true" />
             Back
           </button>
           <button
@@ -136,7 +130,7 @@ export function SampleTenantGuide({ open, onClose }: SampleTenantGuideProps) {
             onClick={() => (lastStep ? onClose() : setStepIndex((current) => current + 1))}
           >
             {lastStep ? 'Finish' : 'Next'}
-            {!lastStep && <ArrowRight size={14} />}
+            {!lastStep && <ArrowRight size={14} aria-hidden="true" />}
           </button>
         </div>
       </section>

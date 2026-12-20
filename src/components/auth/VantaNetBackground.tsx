@@ -9,6 +9,13 @@ export function VantaNetBackground() {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const prefersReducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) {
+      return undefined;
+    }
+
     const element = containerRef.current;
     const effect = element
       ? createVantaNet({

@@ -1,0 +1,770 @@
+import {
+  Check,
+  ChevronRight,
+  Clipboard,
+  Copy,
+  ExternalLink,
+  GitBranch,
+  Link2,
+  PlusCircle,
+  SearchX,
+  ShieldCheck,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { GraphClient } from '../../graph/client';
+import type { ConditionalAccessPolicyGraphFilter } from '../../graph/signInLogs';
+import type { SignInEvent } from '../../models/signInLog';
+import type { TenantEdge, TenantGraph, TenantNode, TenantRelationshipType } from '../../models/tenantGraph';
+import type { AdminFinding, AdminImpactAnalysis } from '../../utils/adminInsights';
+import {
+  nodeApiId,
+  nodeColors,
+  relatedEdges,
+  relationshipLabel,
+  type ImpactMetric,
+  type NodeExpansionState,
+} from '../../utils/graphUtils';
+import {
+  describeReadableRelationship,
+  readableObjectType,
+  type ReadableNodeSummary,
+  type ReadablePathCandidate,
+  type ReadablePathResult,
+} from '../../utils/readableGraph';
+import type { InspectorTab } from '../layout/workspaceReducer';
+import { entraUrlForNode, graphQueryForNode, intuneUrlForNode } from './inspectorLinks';
+import { SignInInvestigation } from './SignInInvestigation';
+
+type InspectorDrawerProps = {
+  activeTab: InspectorTab;
+  adminImpact: AdminImpactAnalysis;
+  busy: boolean;
+  client: GraphClient;
+  depth: number;
+  edge?: TenantEdge;
+  expansion: NodeExpansionState;
+  graph: TenantGraph;
+  impactMetrics: ImpactMetric[];
+  path?: ReadablePathResult;
+  pathCandidates: ReadablePathCandidate[];
+  pathSourceNode?: TenantNode;
+  readableSummary?: ReadableNodeSummary;
+  selectedNode?: TenantNode;
+  selectedPathTargetId?: string;
+  onClearPath: () => void;
+  onClose: () => void;
+  onCopyEvidence: () => void;
+  onCopyText: (value: string, label: string) => void;
+  onExpand: () => void;
+  onFocusPathStep: (nodeId: string) => void;
+  onPathTargetChange: (targetId: string) => void;
+  onProjectSignInEvent: (event: SignInEvent, policyFilter: ConditionalAccessPolicyGraphFilter) => void;
+  onSelectNode: (nodeId: string) => void;
+  onSetDepth: (depth: number) => void;
+  onTabChange: (tab: InspectorTab) => void;
+};
+
+type RelationshipGroup = {
+  edges: TenantEdge[];
+  label: string;
+  type: TenantRelationshipType;
+};
+
+const inspectorTabs: { id: InspectorTab; label: string; shortcut: string }[] = [
+  { id: 'overview', label: 'Overview', shortcut: '1' },
+  { id: 'relationships', label: 'Links', shortcut: '2' },
+  { id: 'path', label: 'Path', shortcut: '3' },
+  { id: 'signins', label: 'Sign-ins', shortcut: '4' },
+];
+
+export function InspectorDrawer({
+  activeTab,
+  adminImpact,
+  busy,
+  client,
+  depth,
+  edge,
+  expansion,
+  graph,
+  impactMetrics,
+  path,
+  pathCandidates,
+  pathSourceNode,
+  readableSummary,
+  selectedNode,
+  selectedPathTargetId,
+  onClearPath,
+  onClose,
+  onCopyEvidence,
+  onCopyText,
+  onExpand,
+  onFocusPathStep,
+  onPathTargetChange,
+  onProjectSignInEvent,
+  onSelectNode,
+  onSetDepth,
+  onTabChange,
+}: InspectorDrawerProps) {
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const [relationshipQuery, setRelationshipQuery] = useState('');
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const [pathFilter, setPathFilter] = useState('');
+  const [recentCopyKey, setRecentCopyKey] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const source = edge ? graph.nodes.find((node) => node.id === edge.source) : undefined;
+  const target = edge ? graph.nodes.find((node) => node.id === edge.target) : undefined;
+  const objectNode = selectedNode ?? source ?? target;
+  const relationships = useMemo(
+    () => (objectNode ? relatedEdges(graph, objectNode.id) : []),
+    [graph, objectNode],
+  );
+  const readableEdge = edge ? describeReadableRelationship(edge, source, target) : undefined;
+  const graphQuery = objectNode ? graphQueryForNode(objectNode) : edge ? `relationships/${edge.id}` : '';
+
+  const filteredPathCandidates = useMemo(() => {
+    const query = pathFilter.trim().toLowerCase();
+    if (!query) {
+      return pathCandidates;
+    }
+    return pathCandidates.filter(
+      (candidate) =>
+        candidate.label.toLowerCase().includes(query) ||
+        candidate.objectType.toLowerCase().includes(query),
+    );
+  }, [pathCandidates, pathFilter]);
+
+  if (!edge && !selectedNode) {
+    return null;
+  }
+
+  const triggerCopy = (key: string, value: string, label: string) => {
+    onCopyText(value, label);
+    setRecentCopyKey(key);
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setRecentCopyKey(null);
+      copyTimerRef.current = undefined;
+    }, 1800);
+  };
+
+  const triggerEvidenceCopy = () => {
+    onCopyEvidence();
+    setRecentCopyKey('evidence');
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setRecentCopyKey(null);
+      copyTimerRef.current = undefined;
+    }, 1800);
+  };
+
+  const handleTabKeyDown = (event: React.KeyboardEvent, currentIndex: number) => {
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      onTabChange(inspectorTabs[(currentIndex + 1) % inspectorTabs.length].id);
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      onTabChange(inspectorTabs[(currentIndex - 1 + inspectorTabs.length) % inspectorTabs.length].id);
+    }
+  };
+
+  const nodeColor = objectNode ? nodeColors[objectNode.type] ?? '#64748b' : '#47a8ff';
+  const metadata = objectNode
+    ? Object.entries(objectNode.metadata ?? {}).filter(([, value]) => value !== undefined && value !== null && value !== '')
+    : [];
+
+  return (
+    <aside
+      className="relationship-inspector inspector-drawer readable-mode"
+      aria-label="Object and relationship inspector"
+      data-guide="details"
+    >
+      <div className="inspector-drawer-top">
+        <div className="inspector-heading">
+          <div className="inspector-title-wrap">
+            <span className="inspector-eyebrow">
+              <span className="node-dot" style={{ background: nodeColor, color: nodeColor }} />
+              {edge ? 'Relationship' : readableObjectType(objectNode)}
+            </span>
+            <h2>{edge ? relationshipLabel(edge) : objectNode?.label}</h2>
+            {objectNode?.subtitle && !edge && <p className="inspector-subtitle">{objectNode.subtitle}</p>}
+            {readableEdge && <p className="relationship-sentence">{readableEdge.sentence}</p>}
+          </div>
+          <button
+            ref={closeButtonRef}
+            type="button"
+            className="icon-button"
+            aria-label="Close inspector"
+            title="Close inspector (Esc)"
+            onClick={onClose}
+          >
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="inspector-tablist" role="tablist" aria-label="Inspector sections">
+          {inspectorTabs.map((tab, index) => {
+            const isSelected = activeTab === tab.id;
+            const countSuffix =
+              tab.id === 'relationships' && relationships.length > 0 ? ` (${relationships.length})` : '';
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`inspector-tab-${tab.id}`}
+                aria-selected={isSelected}
+                aria-controls={`inspector-panel-${tab.id}`}
+                className={`inspector-tab ${isSelected ? 'active' : ''}`}
+                onClick={() => onTabChange(tab.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
+              >
+                {tab.label}
+                {countSuffix}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="inspector-drawer-body">
+        {activeTab === 'overview' && (
+          <div id="inspector-panel-overview" role="tabpanel" aria-labelledby="inspector-tab-overview">
+            {edge && source && target && (
+              <section className="inspector-section first">
+                <h3>Connection</h3>
+                <div className="relationship-breadcrumb" aria-label="Relationship breadcrumb">
+                  <NodeButton node={source} onSelectNode={onSelectNode} />
+                  <span>{readableEdge?.label}</span>
+                  <NodeButton node={target} onSelectNode={onSelectNode} />
+                </div>
+              </section>
+            )}
+
+            {objectNode && (
+              <section className="inspector-section first">
+                <div className="expand-split-row">
+                  <button
+                    className="secondary-action expand-main-btn"
+                    type="button"
+                    onClick={onExpand}
+                    disabled={busy || !expansion.canExpand}
+                  >
+                    <PlusCircle size={15} aria-hidden="true" />
+                    {busy ? 'Expanding…' : expansion.label}
+                  </button>
+                  <label className="depth-inline-select">
+                    <span className="sr-only">Expansion depth</span>
+                    <select
+                      aria-label="Relationship depth"
+                      value={depth}
+                      onChange={(event) => onSetDepth(Number(event.target.value))}
+                    >
+                      <option value={1}>1 hop</option>
+                      <option value={2}>2 hops</option>
+                      <option value={3}>3 hops</option>
+                    </select>
+                  </label>
+                </div>
+                {expansion.helpText && <p className="details-action-hint">{expansion.helpText}</p>}
+
+                <div className="inspector-actions" aria-label="Object actions">
+                  <button type="button" onClick={() => triggerCopy('name', objectNode.label, 'Object name')}>
+                    {recentCopyKey === 'name' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    {recentCopyKey === 'name' ? 'Copied' : 'Copy Name'}
+                  </button>
+                  <button type="button" onClick={() => triggerCopy('id', nodeApiId(objectNode), 'Graph object ID')}>
+                    {recentCopyKey === 'id' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    {recentCopyKey === 'id' ? 'Copied' : 'Copy ID'}
+                  </button>
+                  <button type="button" onClick={() => triggerCopy('query', graphQuery, 'Graph API query')}>
+                    {recentCopyKey === 'query' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                    {recentCopyKey === 'query' ? 'Copied' : 'Graph Query'}
+                  </button>
+                  <button type="button" onClick={() => openAdminCenter('intune', objectNode)}>
+                    <ExternalLink size={13} aria-hidden="true" />
+                    Intune
+                  </button>
+                  <button type="button" onClick={() => openAdminCenter('entra', objectNode)}>
+                    <ExternalLink size={13} aria-hidden="true" />
+                    Entra
+                  </button>
+                  <button
+                    type="button"
+                    className="evidence-action-btn"
+                    onClick={triggerEvidenceCopy}
+                  >
+                    {recentCopyKey === 'evidence' ? (
+                      <Check size={13} aria-hidden="true" />
+                    ) : (
+                      <Clipboard size={13} aria-hidden="true" />
+                    )}
+                    {recentCopyKey === 'evidence' ? 'Evidence Copied' : 'Copy Evidence'}
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {readableSummary && (
+              <section className="inspector-section">
+                <h3>Plain-language summary</h3>
+                <div className="readable-summary">
+                  <p>{readableSummary.summary}</p>
+                  <p>{readableSummary.impact}</p>
+                  <p className="readable-next-step">{readableSummary.nextStep}</p>
+                  {readableSummary.badges.length > 0 && (
+                    <div className="readable-badges" aria-label="Object signals">
+                      {readableSummary.badges.map((badge) => (
+                        <span key={badge.label} className={`readable-badge ${badge.tone}`}>
+                          {badge.label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            <section className="inspector-section admin-impact-panel" aria-label="Blast radius and review signals">
+              <h3>
+                <ShieldCheck size={14} aria-hidden="true" />
+                Blast radius &amp; hygiene
+              </h3>
+              <p>{adminImpact.summary}</p>
+              <div className="blast-radius-grid" aria-label="Loaded blast radius">
+                <BlastCell label="users" value={adminImpact.blastRadius.users} />
+                <BlastCell label="devices" value={adminImpact.blastRadius.devices} />
+                <BlastCell label="groups" value={adminImpact.blastRadius.groups} />
+                <BlastCell label="apps" value={adminImpact.blastRadius.apps} />
+                <BlastCell label="policies" value={adminImpact.blastRadius.policies} />
+                <BlastCell label="filters" value={adminImpact.blastRadius.filters} />
+                <BlastCell label="scope tags" value={adminImpact.blastRadius.scopeTags} />
+              </div>
+
+              {impactMetrics.length > 0 && (
+                <div className="direct-impact-strip" aria-label="Direct connections">
+                  {impactMetrics.map((metric) => (
+                    <span key={metric.label} className="direct-impact-pill">
+                      <strong>{metric.value}</strong> {metric.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <ClickableFindings
+                title="Review signals"
+                findings={adminImpact.findings}
+                emptyText="No review signals in the loaded neighborhood."
+                onSelectNode={onSelectNode}
+              />
+
+              {adminImpact.recentChanges.length > 0 && (
+                <ClickableFindings
+                  title="Recent changes"
+                  findings={adminImpact.recentChanges}
+                  emptyText="No recent change signals."
+                  onSelectNode={onSelectNode}
+                />
+              )}
+
+              <div className="admin-action-row">
+                <button className="secondary-action compact-action" type="button" onClick={triggerEvidenceCopy}>
+                  {recentCopyKey === 'evidence' ? (
+                    <Check size={15} aria-hidden="true" />
+                  ) : (
+                    <Clipboard size={15} aria-hidden="true" />
+                  )}
+                  {recentCopyKey === 'evidence' ? 'Evidence Copied' : 'Copy Evidence'}
+                </button>
+              </div>
+            </section>
+
+            <section className="inspector-section">
+              <details className="technical-details">
+                <summary>Properties &amp; Raw Graph IDs</summary>
+                <dl className="inspector-dl technical">
+                  {objectNode && (
+                    <>
+                      <dt>Type</dt>
+                      <dd>{objectNode.type}</dd>
+                      <dt>Tenant Graph ID</dt>
+                      <dd>{objectNode.id}</dd>
+                      <dt>Graph object ID</dt>
+                      <dd>{nodeApiId(objectNode)}</dd>
+                    </>
+                  )}
+                  {edge && (
+                    <>
+                      <dt>Edge ID</dt>
+                      <dd>{edge.id}</dd>
+                      <dt>Source</dt>
+                      <dd>{edge.source}</dd>
+                      <dt>Target</dt>
+                      <dd>{edge.target}</dd>
+                    </>
+                  )}
+                  {metadata.map(([key, value]) => (
+                    <div key={key} className="dl-pair-contents">
+                      <dt>{key}</dt>
+                      <dd>{String(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'relationships' && (
+          <div id="inspector-panel-relationships" role="tabpanel" aria-labelledby="inspector-tab-relationships">
+            <section className="inspector-section first">
+              <h3>
+                <Link2 size={14} aria-hidden="true" />
+                Connected objects ({relationships.length})
+              </h3>
+              {relationships.length > 6 && (
+                <input
+                  type="search"
+                  className="drawer-filter-input"
+                  aria-label="Filter connected objects"
+                  placeholder="Filter linked objects…"
+                  value={relationshipQuery}
+                  onChange={(event) => setRelationshipQuery(event.target.value)}
+                />
+              )}
+              <RelationshipList
+                edges={relationships}
+                expandedGroups={expandedGroups}
+                filterQuery={relationshipQuery}
+                graph={graph}
+                selectedNode={objectNode}
+                onSelectNode={onSelectNode}
+                onToggleGroup={(type) =>
+                  setExpandedGroups((prev) => ({ ...prev, [type]: !prev[type] }))
+                }
+              />
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'path' && (
+          <div
+            id="inspector-panel-path"
+            role="tabpanel"
+            aria-labelledby="inspector-tab-path"
+            data-guide="path-finder"
+          >
+            <section className="inspector-section first">
+              <div className="drawer-card-row">
+                <h3>
+                  <GitBranch size={14} aria-hidden="true" />
+                  Why does this apply?
+                </h3>
+                {path && (
+                  <button type="button" className="text-button" onClick={onClearPath}>
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {!pathSourceNode && <p className="muted">Select an object to trace its connection path.</p>}
+
+              {pathSourceNode && (
+                <div className="path-endpoints">
+                  <span className="path-source-badge">From: {pathSourceNode.label}</span>
+                </div>
+              )}
+
+              {pathSourceNode && pathCandidates.length === 0 && (
+                <div className="path-empty">
+                  <SearchX size={16} aria-hidden="true" />
+                  <div>
+                    <p>Expand this object or increase depth to load an explainable path.</p>
+                    {expansion.canExpand && (
+                      <button
+                        type="button"
+                        className="secondary-action compact-action"
+                        disabled={busy}
+                        onClick={onExpand}
+                      >
+                        <PlusCircle size={15} aria-hidden="true" />
+                        {busy ? 'Expanding…' : expansion.label}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {pathSourceNode && pathCandidates.length > 0 && (
+                <>
+                  {pathCandidates.length > 6 && (
+                    <input
+                      type="search"
+                      className="drawer-filter-input"
+                      aria-label="Filter path targets"
+                      placeholder="Filter destination objects…"
+                      value={pathFilter}
+                      onChange={(event) => setPathFilter(event.target.value)}
+                    />
+                  )}
+                  <label className="path-target-control">
+                    Explain connection to
+                    <select
+                      aria-label="Explain connection to"
+                      value={selectedPathTargetId ?? filteredPathCandidates[0]?.id ?? ''}
+                      onChange={(event) => onPathTargetChange(event.target.value)}
+                    >
+                      {filteredPathCandidates.map((candidate) => (
+                        <option key={candidate.id} value={candidate.id}>
+                          {candidate.label} - {candidate.objectType}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {path ? (
+                    <div className="path-result">
+                      <p>{path.summary}</p>
+                      <ol>
+                        {path.steps.map((step) => (
+                          <li key={step.id}>
+                            <div className="path-step-nodes">
+                              <button
+                                type="button"
+                                aria-current={step.from.id === selectedNode?.id ? 'step' : undefined}
+                                onClick={() => onFocusPathStep(step.from.id)}
+                              >
+                                {step.from.label}
+                              </button>
+                              <span>{step.relationship.label}</span>
+                              <button
+                                type="button"
+                                aria-current={step.to.id === selectedNode?.id ? 'step' : undefined}
+                                onClick={() => onFocusPathStep(step.to.id)}
+                              >
+                                {step.to.label}
+                              </button>
+                            </div>
+                            <small>{step.relationship.sentence}</small>
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  ) : (
+                    <div className="path-empty">
+                      <SearchX size={16} aria-hidden="true" />
+                      <p>No loaded path connects these objects yet.</p>
+                    </div>
+                  )}
+                </>
+              )}
+            </section>
+          </div>
+        )}
+
+        {activeTab === 'signins' && (
+          <div id="inspector-panel-signins" role="tabpanel" aria-labelledby="inspector-tab-signins">
+            <section className="inspector-section first">
+              <SignInInvestigation
+                autoLoad
+                client={client}
+                node={objectNode}
+                onProjectEvent={onProjectSignInEvent}
+              />
+            </section>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function BlastCell({ label, value }: { label: string; value: number }) {
+  return (
+    <div>
+      <strong>{value}</strong>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function ClickableFindings({
+  emptyText,
+  findings,
+  title,
+  onSelectNode,
+}: {
+  emptyText: string;
+  findings: AdminFinding[];
+  title: string;
+  onSelectNode: (nodeId: string) => void;
+}) {
+  return (
+    <div className="admin-insight-list">
+      <h4>{title}</h4>
+      {findings.length === 0 ? (
+        <p className="muted">{emptyText}</p>
+      ) : (
+        findings.map((finding) =>
+          finding.nodeId ? (
+            <button
+              key={finding.id}
+              type="button"
+              className={`admin-finding clickable ${finding.severity}`}
+              onClick={() => onSelectNode(finding.nodeId!)}
+            >
+              <TriangleAlert size={14} aria-hidden="true" />
+              <span>
+                <strong>{finding.title}</strong>
+                <small>{finding.detail}</small>
+              </span>
+              <ChevronRight size={14} className="finding-chevron" aria-hidden="true" />
+            </button>
+          ) : (
+            <div key={finding.id} className={`admin-finding ${finding.severity}`}>
+              <TriangleAlert size={14} aria-hidden="true" />
+              <span>
+                <strong>{finding.title}</strong>
+                <small>{finding.detail}</small>
+              </span>
+            </div>
+          ),
+        )
+      )}
+    </div>
+  );
+}
+
+function RelationshipList({
+  edges,
+  expandedGroups,
+  filterQuery,
+  graph,
+  selectedNode,
+  onSelectNode,
+  onToggleGroup,
+}: {
+  edges: TenantEdge[];
+  expandedGroups: Record<string, boolean>;
+  filterQuery: string;
+  graph: TenantGraph;
+  selectedNode?: TenantNode;
+  onSelectNode: (nodeId: string) => void;
+  onToggleGroup: (type: TenantRelationshipType) => void;
+}) {
+  if (edges.length === 0) {
+    return <p className="muted">No visible relationships for this object.</p>;
+  }
+
+  const query = filterQuery.trim().toLowerCase();
+  const groupedEdges = groupEdgesByRelationship(edges);
+
+  return (
+    <div className="edge-list">
+      {groupedEdges.map((group) => {
+        const matching = group.edges.filter((candidate) => {
+          if (!query) return true;
+          const otherId = candidate.source === selectedNode?.id ? candidate.target : candidate.source;
+          const other = graph.nodes.find((node) => node.id === otherId);
+          return Boolean(
+            other &&
+              (other.label.toLowerCase().includes(query) ||
+                group.label.toLowerCase().includes(query)),
+          );
+        });
+        if (matching.length === 0) {
+          return null;
+        }
+        const isExpanded = Boolean(expandedGroups[group.type]) || Boolean(query);
+        const shown = isExpanded ? matching : matching.slice(0, 8);
+        const hiddenCount = matching.length - shown.length;
+
+        return (
+          <section key={group.type} className="edge-group">
+            <h4>
+              {group.label} ({matching.length})
+            </h4>
+            {shown.map((candidate) => {
+              const otherId = candidate.source === selectedNode?.id ? candidate.target : candidate.source;
+              const other = graph.nodes.find((node) => node.id === otherId);
+              if (!other) {
+                return null;
+              }
+              const sourceNode = graph.nodes.find((node) => node.id === candidate.source);
+              const targetNode = graph.nodes.find((node) => node.id === candidate.target);
+              const readableRelationship = describeReadableRelationship(candidate, sourceNode, targetNode);
+
+              return (
+                <button key={candidate.id} type="button" onClick={() => onSelectNode(other.id)}>
+                  <NodeDot node={other} />
+                  <span>
+                    <strong>{other.label}</strong>
+                    <small>{readableRelationship.sentence}</small>
+                  </span>
+                </button>
+              );
+            })}
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                className="load-more-button"
+                onClick={() => onToggleGroup(group.type)}
+              >
+                Show all {matching.length} {group.label.toLowerCase()} links
+              </button>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function groupEdgesByRelationship(edges: TenantEdge[]): RelationshipGroup[] {
+  const groups = new Map<TenantRelationshipType, RelationshipGroup>();
+  for (const edge of edges) {
+    const group = groups.get(edge.type);
+    if (group) {
+      group.edges.push(edge);
+    } else {
+      groups.set(edge.type, { edges: [edge], label: relationshipLabel(edge), type: edge.type });
+    }
+  }
+  return [...groups.values()];
+}
+
+function NodeButton({ node, onSelectNode }: { node: TenantNode; onSelectNode: (nodeId: string) => void }) {
+  return (
+    <button type="button" onClick={() => onSelectNode(node.id)}>
+      <NodeDot node={node} />
+      <span>
+        <strong>{node.label}</strong>
+        <small>{node.subtitle || node.type}</small>
+      </span>
+    </button>
+  );
+}
+
+function NodeDot({ node }: { node: TenantNode }) {
+  const color = nodeColors[node.type] ?? '#64748b';
+  return <span className="node-dot" style={{ background: color, color }} />;
+}
+
+function openAdminCenter(target: 'entra' | 'intune', node: TenantNode): void {
+  window.open(target === 'intune' ? intuneUrlForNode(node) : entraUrlForNode(node), '_blank', 'noopener,noreferrer');
+}

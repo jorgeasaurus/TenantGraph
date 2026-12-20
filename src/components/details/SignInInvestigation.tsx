@@ -12,17 +12,23 @@ import { metadataText } from '../../utils/graphUtils';
 import { useSignInInvestigation } from './useSignInInvestigation';
 
 type SignInInvestigationProps = {
+  autoLoad?: boolean;
   client: GraphClient;
   node?: TenantNode;
   onProjectEvent: (event: SignInEvent, policyFilter: ConditionalAccessPolicyGraphFilter) => void;
 };
 
-export function SignInInvestigation({ client, node, onProjectEvent }: SignInInvestigationProps) {
-  const { actions, selectedEvent, state, summary, supported } = useSignInInvestigation(client, node);
+export function SignInInvestigation({
+  autoLoad = true,
+  client,
+  node,
+  onProjectEvent,
+}: SignInInvestigationProps) {
+  const { actions, selectedEvent, state, summary, supported } = useSignInInvestigation(client, node, { autoLoad });
 
   if (!supported) {
     return (
-      <div className="signins-empty">
+      <div className="signins-empty" data-guide="signins">
         <p>Sign-in logs are available for users, devices, Intune apps, cloud apps, and projected sign-in resources.</p>
       </div>
     );
@@ -31,7 +37,7 @@ export function SignInInvestigation({ client, node, onProjectEvent }: SignInInve
   return (
     <div className="signins-panel" data-guide="signins">
       <div className="signins-context">
-        <ShieldCheck size={15} />
+        <ShieldCheck size={15} aria-hidden="true" />
         <span>{contextLabel(node)}</span>
       </div>
 
@@ -64,23 +70,25 @@ export function SignInInvestigation({ client, node, onProjectEvent }: SignInInve
           </select>
         </label>
         <button type="button" onClick={actions.resetAndLoad} disabled={state.loading}>
-          {state.loading ? <Loader2 size={14} /> : <Filter size={14} />}
-          Load Sign-Ins
+          {state.loading ? <Loader2 size={14} aria-hidden="true" /> : <Filter size={14} aria-hidden="true" />}
+          {state.hasLoaded ? 'Refresh Sign-Ins' : 'Load Sign-Ins'}
         </button>
       </div>
 
-      <label className="signin-detail-toggle">
-        <input
-          checked={state.includePolicyDetails}
-          type="checkbox"
-          onChange={(event) => actions.setIncludePolicyDetails(event.target.checked)}
-        />
+      <button
+        type="button"
+        role="switch"
+        aria-checked={state.includePolicyDetails}
+        className={`toggle-pill-row ${state.includePolicyDetails ? 'active' : ''}`}
+        onClick={() => actions.setIncludePolicyDetails(!state.includePolicyDetails)}
+      >
         <span>Request CA policy names and controls</span>
-      </label>
+        <span className="toggle-pill-state">{state.includePolicyDetails ? 'On' : 'Off'}</span>
+      </button>
 
       {state.error && (
         <div className="signin-warning" role="alert">
-          <AlertTriangle size={14} />
+          <AlertTriangle size={14} aria-hidden="true" />
           <span>{state.error}</span>
         </div>
       )}
@@ -96,18 +104,22 @@ export function SignInInvestigation({ client, node, onProjectEvent }: SignInInve
           </div>
 
           <div className="signin-event-list" aria-label="Sign-in events">
-            {state.events.map((event) => (
-              <button
-                key={event.id}
-                className={event.id === selectedEvent?.id ? 'active' : ''}
-                type="button"
-                onClick={() => actions.selectEvent(event.id)}
-              >
-                <span className={`ca-badge tone-${event.ca.tone}`}>{event.ca.label}</span>
-                <strong>{event.appDisplayName || event.resourceDisplayName || 'Unknown app'}</strong>
-                <small>{eventLine(event)}</small>
-              </button>
-            ))}
+            {state.events.map((event) => {
+              const isSelected = event.id === selectedEvent?.id;
+              return (
+                <button
+                  key={event.id}
+                  aria-pressed={isSelected}
+                  className={isSelected ? 'active' : ''}
+                  type="button"
+                  onClick={() => actions.selectEvent(event.id)}
+                >
+                  <span className={`ca-badge tone-${event.ca.tone}`}>{event.ca.label}</span>
+                  <strong>{event.appDisplayName || event.resourceDisplayName || 'Unknown app'}</strong>
+                  <small>{eventLine(event)}</small>
+                </button>
+              );
+            })}
           </div>
 
           {state.nextLink && (
@@ -130,7 +142,7 @@ export function SignInInvestigation({ client, node, onProjectEvent }: SignInInve
         <p className="muted">
           {state.hasLoaded
             ? 'No sign-ins matched this object and filter set.'
-            : 'Load recent sign-ins to see whether Conditional Access applied to this object.'}
+            : 'Loading recent sign-ins to see whether Conditional Access applied to this object…'}
         </p>
       )}
     </div>
@@ -184,7 +196,7 @@ function SignInDetail({
             </select>
           </label>
           <button type="button" onClick={() => onProjectEvent(event, policyGraphFilter)}>
-            <GitBranch size={13} />
+            <GitBranch size={13} aria-hidden="true" />
             Show on Graph
           </button>
         </div>
@@ -213,7 +225,7 @@ function SignInDetail({
 
       {event.ca.missingDetails && (
         <div className="signin-warning">
-          <AlertTriangle size={14} />
+          <AlertTriangle size={14} aria-hidden="true" />
           <span>
             {policyDetailsEnabled
               ? 'CA policy names were omitted. Check Policy.Read.ConditionalAccess and a role such as Security Reader or Conditional Access Administrator.'
@@ -235,7 +247,7 @@ function SignInDetail({
         target="_blank"
         rel="noreferrer"
       >
-        <ExternalLink size={13} />
+        <ExternalLink size={13} aria-hidden="true" />
         Open Sign-In Logs in Entra
       </a>
     </div>
