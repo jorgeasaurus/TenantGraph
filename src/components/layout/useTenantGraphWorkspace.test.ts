@@ -519,6 +519,19 @@ describe('Claude Fable re-review fixes (H1, H2, M2, M9, M12)', () => {
     expect(state.expandedDepthByNode['user:mark']).toBe(2);
     expect(state.graph.nodes[0]?.label).toBe('Mark Fresh');
     expect(state.permissionError).toBeUndefined();
+
+    // Repeated call at or below already-completed depth short-circuits without running task
+    const repeatedTask = vi.fn(() => Promise.resolve());
+    await deduper.run('user:mark', 2, repeatedTask);
+    await deduper.run('user:mark', 1, repeatedTask);
+    expect(repeatedTask).not.toHaveBeenCalled();
+
+    // expandCancelled clears busyNodeId for the matching node without touching others
+    const busyState = workspaceReducer(initialWorkspaceState(), { type: 'startExpand', nodeId: 'user:mark' });
+    expect(workspaceReducer(busyState, { type: 'expandCancelled', nodeId: 'user:other' }).busyNodeId).toBe(
+      'user:mark',
+    );
+    expect(workspaceReducer(busyState, { type: 'expandCancelled', nodeId: 'user:mark' }).busyNodeId).toBeUndefined();
   });
 
   it('Bugbot #1: changing or cancelling search clears searching state immediately so it never gets stuck', () => {

@@ -86,6 +86,7 @@ export type WorkspaceAction =
   | { type: 'clearSelection' }
   | { type: 'closeInspector' }
   | { type: 'closeLeftDrawer' }
+  | { type: 'expandCancelled'; nodeId: string }
   | { type: 'expandFailed'; error: string }
   | { type: 'expandLoaded'; depth: number; keepBusy?: boolean; nodeId: string; result: TenantGraphResult }
   | { type: 'focusPathStep'; nodeId: string }
@@ -179,6 +180,8 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return { ...state, inspectorOpen: false, selectedEdgeId: undefined };
     case 'closeLeftDrawer':
       return { ...state, leftDrawerTab: null };
+    case 'expandCancelled':
+      return state.busyNodeId === action.nodeId ? { ...state, busyNodeId: undefined } : state;
     case 'expandFailed':
       return { ...state, busyNodeId: undefined, error: action.error };
     case 'expandLoaded': {

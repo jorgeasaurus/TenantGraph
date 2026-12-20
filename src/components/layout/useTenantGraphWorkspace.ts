@@ -66,6 +66,10 @@ export function createExpansionDeduplicator() {
       depth: number,
       task: (context: ExpansionTaskContext) => Promise<void>,
     ): Promise<void> {
+      if ((completedDepthByNode.get(nodeId) ?? 0) >= depth) {
+        return Promise.resolve();
+      }
+
       const existing = inFlight.get(nodeId);
       if (existing && existing.depth >= depth) {
         return existing.promise;
@@ -204,6 +208,9 @@ export function useTenantGraphWorkspace(client: GraphClient) {
         try {
           const result = await expandTenantNode(client, node, targetDepth);
           if (!shouldApplyResult()) {
+            if (isCurrent()) {
+              dispatch({ type: 'expandCancelled', nodeId: node.id });
+            }
             return;
           }
           if (
