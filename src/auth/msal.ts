@@ -16,6 +16,7 @@ export function missingRequiredEnvVars(source: Record<string, string | undefined
 export const missingEnvVars = missingRequiredEnvVars(env);
 export const hasMsalConfig = missingEnvVars.length === 0;
 const configuredRedirectUri = env.VITE_REDIRECT_URI || '';
+const vercelDeploymentEnv = import.meta.env.VITE_VERCEL_ENV;
 export const configuredRedirectOrigin = configuredRedirectUri
   ? new URL(configuredRedirectUri).origin
   : '';
@@ -47,7 +48,7 @@ function isVercelPreviewHost(host: string): boolean {
 export function shouldRedirectToConfiguredOrigin(
   currentOrigin: string,
   configuredOrigin: string,
-  deploymentEnv: string | undefined = env.VITE_VERCEL_ENV,
+  deploymentEnv: string | undefined = vercelDeploymentEnv,
 ): boolean {
   if (!configuredOrigin || !currentOrigin || currentOrigin === configuredOrigin) {
     return false;
@@ -88,7 +89,7 @@ export function shouldRedirectToConfiguredOrigin(
 
 export function resolveRuntimeRedirectUri(
   currentOrigin?: string,
-  deploymentEnv: string | undefined = env.VITE_VERCEL_ENV,
+  deploymentEnv: string | undefined = vercelDeploymentEnv,
 ): string {
   if (!configuredRedirectUri) {
     return currentOrigin ?? '';
