@@ -29,7 +29,6 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   const canvasRef = useRef<TenantGraphCanvasHandle>(null);
   const [sampleGuideOpen, setSampleGuideOpen] = useState(false);
   const [quickStartDismissed, setQuickStartDismissed] = useState(false);
-  const [tilt25D, setTilt25D] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const { actions, derived, state } = useTenantGraphWorkspace(client);
@@ -369,19 +368,20 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             activePathNodeIds={activePathNodeIds}
             centralNodeId={state.centralNodeId}
             data-guide="graph-canvas"
-            expandedFromNodeId={state.lastExpandedNodeId}
-            focusedZoneId={state.focusedZoneId}
             graph={derived.visibleGraph}
             layoutMode={effectiveLayoutMode}
             selectedEdgeId={state.selectedEdgeId}
             selectedNodeId={state.selectedNodeId}
-            tilt25D={tilt25D}
-            onLayoutModeChange={actions.setLayoutMode}
+            onClearSelection={actions.closeInspector}
+            onExpandNode={(nodeId) => {
+              const target = state.graph.nodes.find((candidate) => candidate.id === nodeId);
+              if (target) {
+                void actions.expandNode(target);
+              }
+            }}
             onOpenInspector={() => actions.openInspector()}
-            onSelectCluster={actions.selectCluster}
             onSelectEdge={actions.selectEdge}
             onSelectNode={(nodeId) => actions.selectNode(nodeId, { openInspector: true })}
-            onTilt25DChange={setTilt25D}
           />
           <GraphOverlays
             activeFilterCount={derived.activeFilterCount}
@@ -393,16 +393,17 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             legendOpen={state.legendOpen}
             loading={Boolean(state.loading || state.busyNodeId)}
             nodeCount={derived.visibleGraph.nodes.length}
-            tilt25D={tilt25D}
             totalNodeCount={derived.graphLimitResult.totalNodeCount}
             onCenterSelected={() => state.selectedNodeId && actions.centerOnNode(state.selectedNodeId)}
             onFitGraph={() => canvasRef.current?.fitView()}
             onOpenHygiene={() => actions.toggleLeftDrawer('hygiene')}
+            onRelayout={() => canvasRef.current?.relayout()}
             onResetFilters={actions.resetFilters}
             onResetGraph={resetGraph}
             onResetView={() => canvasRef.current?.resetView()}
             onToggleLegend={actions.toggleLegend}
-            onToggleTilt25D={() => setTilt25D((current) => !current)}
+            onZoomIn={() => canvasRef.current?.zoomBy(1.25)}
+            onZoomOut={() => canvasRef.current?.zoomBy(0.8)}
           />
           {isSampleTenant && (
             <QuickStartBar

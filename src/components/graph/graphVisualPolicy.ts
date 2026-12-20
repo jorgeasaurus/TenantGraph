@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import type {
   TenantEdge,
   TenantGraph,
@@ -6,8 +5,13 @@ import type {
   TenantNodeType,
   TenantRelationshipType,
 } from '../../models/tenantGraph';
-import { edgeColors, metadataText, stableHash } from '../../utils/graphUtils';
+import { edgeColors, isVirtualTenantGroup, metadataText } from '../../utils/graphUtils';
 import { policyNodeTypes } from '../../utils/typePresentation';
+
+export type Point2D = {
+  x: number;
+  y: number;
+};
 
 export type EdgePattern =
   | 'dotDash'
@@ -37,6 +41,7 @@ export type EdgeVisual = {
   animated?: boolean;
   arrowStyle: EdgeArrowStyle;
   color: string;
+  dashArray?: string;
   dashSize?: number;
   dimOpacity: number;
   doubleLine?: boolean;
@@ -48,9 +53,21 @@ export type EdgeVisual = {
   width: number;
 };
 
+export type NodeStateAnnotation = {
+  badgeLabel: string | null;
+  badgeTone: 'danger' | 'warning' | 'muted' | null;
+  disabledStyle: boolean;
+  hollowDashed: boolean;
+  noncompliantRing: boolean;
+  stateLabel: string | null;
+};
+
 const graphPolicyNodeTypes = new Set<TenantNodeType>(policyNodeTypes);
 
-export function buildRelationshipDistances(graph: TenantGraph, selectedNodeId: string | undefined): Map<string, number> {
+export function buildRelationshipDistances(
+  graph: TenantGraph,
+  selectedNodeId: string | undefined,
+): Map<string, number> {
   const distances = new Map<string, number>();
   if (!selectedNodeId || !graph.nodes.some((node) => node.id === selectedNodeId)) {
     return distances;
@@ -90,7 +107,7 @@ export function nodeRelevanceOpacity(distance: number | undefined, hasRelationsh
     case 2:
       return 0.45;
     default:
-      return 0.14;
+      return 0.2;
   }
 }
 
@@ -118,7 +135,7 @@ export function edgeRelevanceOpacity(
   if (maxDistance === 2) {
     return 0.42;
   }
-  return 0.08;
+  return 0.18;
 }
 
 export function labelPriority(
@@ -152,7 +169,9 @@ export function labelPriority(
   return 16 + degreeBoost;
 }
 
-export function edgeSemanticKey(edgeOrType: Pick<TenantEdge, 'label' | 'metadata' | 'type'> | TenantRelationshipType): string {
+export function edgeSemanticKey(
+  edgeOrType: Pick<TenantEdge, 'label' | 'metadata' | 'type'> | TenantRelationshipType,
+): string {
   if (typeof edgeOrType === 'string') {
     if (edgeOrType === 'target') {
       return 'target:include';
@@ -209,131 +228,136 @@ export function edgeVisual(
         activeOpacity: 1,
         arrowStyle: 'filled',
         color: '#fb923c',
-        dimOpacity: 0.08,
+        dimOpacity: 0.18,
         glyph: 'arrow',
-        opacity: 0.78,
+        opacity: 0.72,
         pattern: 'solid',
         semanticKey,
-        width: 2.0,
+        width: 1.3,
       };
     case 'target:exclude':
       return {
         activeOpacity: 1,
         arrowStyle: 'hollow',
         color: '#f43f5e',
-        dashSize: 5.5,
-        dimOpacity: 0.1,
-        gapSize: 3.8,
+        dashArray: '4 3',
+        dashSize: 4,
+        dimOpacity: 0.2,
+        gapSize: 3,
         glyph: 'excludeSlash',
         opacity: 0.88,
         pattern: 'shortDash',
         semanticKey,
-        width: 2.2,
+        width: 1.6,
       };
     case 'filteredBy:include':
       return {
         activeOpacity: 0.98,
         arrowStyle: 'filled',
         color: '#e879f9',
-        dashSize: 1.4,
-        dimOpacity: 0.07,
-        gapSize: 4.4,
+        dashArray: '5 2.5 1.5 2.5',
+        dashSize: 5,
+        dimOpacity: 0.18,
+        gapSize: 2.5,
         glyph: 'filterInclude',
-        opacity: 0.74,
+        opacity: 0.76,
         pattern: 'dotDash',
         semanticKey,
-        width: 1.75,
+        width: 1.4,
       };
     case 'filteredBy:exclude':
       return {
         activeOpacity: 0.98,
         arrowStyle: 'hollow',
         color: '#f472b6',
-        dashSize: 1.8,
-        dimOpacity: 0.08,
-        gapSize: 4.0,
+        dashArray: '1.5 3',
+        dashSize: 1.5,
+        dimOpacity: 0.18,
+        gapSize: 3,
         glyph: 'filterExclude',
-        opacity: 0.82,
+        opacity: 0.84,
         pattern: 'dotted',
         semanticKey,
-        width: 1.75,
+        width: 1.4,
       };
     case 'blockedBy':
       return {
         activeOpacity: 1,
         arrowStyle: 'doubleChevron',
         color: '#ef4444',
-        dimOpacity: 0.12,
+        dimOpacity: 0.22,
         glyph: 'blockCross',
-        opacity: 0.94,
+        opacity: 0.95,
         pattern: 'solid',
         semanticKey,
-        width: 3.0,
+        width: 2.4,
       };
     case 'evaluatedPolicy:reportOnlyFailure':
       return {
         activeOpacity: 1,
         arrowStyle: 'openChevron',
         color: '#f59e0b',
-        dashSize: 7.5,
-        dimOpacity: 0.09,
-        gapSize: 4.0,
+        dashArray: '6 3',
+        dashSize: 6,
+        dimOpacity: 0.2,
+        gapSize: 3,
         glyph: 'reportOnlyDiamond',
-        opacity: 0.86,
+        opacity: 0.88,
         pattern: 'shortDash',
         semanticKey,
-        width: 2.4,
+        width: 1.9,
       };
     case 'evaluatedPolicy:notApplied':
       return {
         activeOpacity: 0.85,
         arrowStyle: 'hollow',
         color: '#94a3b8',
+        dashArray: '1.5 3.5',
         dashSize: 1.5,
-        dimOpacity: 0.06,
-        gapSize: 5.0,
+        dimOpacity: 0.16,
+        gapSize: 3.5,
         glyph: 'none',
         opacity: 0.56,
         pattern: 'dotted',
         semanticKey,
-        width: 1.25,
+        width: 1.0,
       };
     case 'grantedBy':
       return {
         activeOpacity: 1,
         arrowStyle: 'filled',
         color: '#10b981',
-        dimOpacity: 0.09,
+        dimOpacity: 0.2,
         glyph: 'grantCheck',
-        opacity: 0.88,
+        opacity: 0.9,
         pattern: 'solid',
         semanticKey,
-        width: 2.4,
+        width: 1.9,
       };
     case 'assignment':
       return {
         activeOpacity: 1,
         arrowStyle: 'filled',
         color: '#f97316',
-        dimOpacity: 0.08,
+        dimOpacity: 0.18,
         glyph: 'none',
-        opacity: 0.74,
+        opacity: 0.68,
         pattern: 'solid',
         semanticKey,
-        width: 1.85,
+        width: 1.25,
       };
     case 'primaryUser':
       return {
         activeOpacity: 0.98,
         arrowStyle: 'filled',
         color: '#fbbf24',
-        dimOpacity: 0.08,
+        dimOpacity: 0.18,
         doubleLine: true,
         glyph: 'none',
         opacity: 0.72,
         pattern: 'doubleRail',
         semanticKey,
-        width: 1.4,
+        width: 1.35,
       };
     case 'member':
     case 'memberOf':
@@ -341,14 +365,15 @@ export function edgeVisual(
         activeOpacity: 0.94,
         arrowStyle: 'openChevron',
         color: '#34d399',
-        dashSize: 8.4,
-        dimOpacity: 0.07,
-        gapSize: 5.8,
+        dashArray: '6 3.5',
+        dashSize: 6,
+        dimOpacity: 0.18,
+        gapSize: 3.5,
         glyph: 'openChevron',
-        opacity: 0.62,
+        opacity: 0.6,
         pattern: 'mediumDash',
         semanticKey,
-        width: 1.5,
+        width: 1.15,
       };
     case 'detectedApp':
       return {
@@ -356,77 +381,80 @@ export function edgeVisual(
         animated: true,
         arrowStyle: 'openChevron',
         color: '#fb7185',
-        dashSize: 1.6,
-        dimOpacity: 0.06,
-        gapSize: 5.4,
+        dashArray: '1.5 3.5',
+        dashSize: 1.5,
+        dimOpacity: 0.16,
+        gapSize: 3.5,
         glyph: 'none',
         opacity: 0.54,
         pattern: 'dotted',
         semanticKey,
-        width: 1.35,
+        width: 1.1,
       };
     case 'scopeTag':
       return {
         activeOpacity: 0.9,
         arrowStyle: 'none',
         color: '#fde047',
-        dashSize: 12.0,
-        dimOpacity: 0.06,
-        gapSize: 6.0,
+        dashArray: '9 4',
+        dashSize: 9,
+        dimOpacity: 0.16,
+        gapSize: 4,
         glyph: 'scopeTick',
-        opacity: 0.42,
+        opacity: 0.48,
         pattern: 'longDash',
         semanticKey,
-        width: 1.25,
+        width: 1.05,
       };
     case 'signedIn':
       return {
         activeOpacity: 0.96,
         arrowStyle: 'openChevron',
         color: '#38bdf8',
-        dimOpacity: 0.08,
+        dimOpacity: 0.18,
         glyph: 'none',
-        opacity: 0.8,
+        opacity: 0.78,
         pattern: 'solid',
         semanticKey,
-        width: 2.1,
+        width: 1.6,
       };
     case 'accessed':
       return {
         activeOpacity: 0.96,
         arrowStyle: 'filled',
         color: '#60a5fa',
-        dashSize: 10.0,
-        dimOpacity: 0.08,
-        gapSize: 4.5,
+        dashArray: '8 3.5',
+        dashSize: 8,
+        dimOpacity: 0.18,
+        gapSize: 3.5,
         glyph: 'arrow',
-        opacity: 0.82,
+        opacity: 0.8,
         pattern: 'longDash',
         semanticKey,
-        width: 2.1,
+        width: 1.6,
       };
     default:
       return {
         activeOpacity: 0.86,
         arrowStyle: 'filled',
         color: edgeColors[type] ?? '#64748b',
-        dimOpacity: 0.06,
+        dimOpacity: 0.16,
         glyph: 'none',
         opacity: 0.52,
         pattern: 'solid',
         semanticKey,
-        width: 1.5,
+        width: 1.1,
       };
   }
 }
 
 export function directionEndpoints(
   edge: TenantEdge,
-  source: THREE.Vector3,
-  target: THREE.Vector3,
+  source: Point2D,
+  target: Point2D,
   sourceNode?: TenantNode,
   targetNode?: TenantNode,
-): { source: THREE.Vector3; target: THREE.Vector3 } | undefined {
+): { source: Point2D; target: Point2D } | undefined {
   if (edge.type === 'scopeTag') {
     return undefined;
   }
@@ -476,20 +504,99 @@ export function directionEndpoints(
   return undefined;
 }
 
-export function edgeOffsetVector(source: THREE.Vector3, target: THREE.Vector3, amount: number): THREE.Vector3 {
-  const offset = new THREE.Vector3(-(target.y - source.y), target.x - source.x, 0);
-  if (offset.lengthSq() === 0) {
-    return new THREE.Vector3(0, amount, 0);
-  }
-  return offset.normalize().multiplyScalar(amount);
-}
+/**
+ * Domain visual encodings for a node (color-blind-safe: shape/ring/dash + text, never color alone).
+ *
+ * - Report-only / disabled CA policies & built-in virtual groups: hollow dashed ring + italic state text.
+ * - Noncompliant devices: crisp crimson outer status ring.
+ * - Failed sign-in events: badge "Blocked" ONLY when a `blockedBy` CA edge connects to the event;
+ *   otherwise badge "Failed" (prevents mislabeling password/MFA/non-CA failures as CA blocks).
+ */
+export function nodeStateAnnotation(
+  node: TenantNode,
+  edges?: readonly TenantEdge[],
+): NodeStateAnnotation {
+  const compliance = metadataText(node, 'compliance')?.toLowerCase();
+  const noncompliantRing = node.type === 'device' && Boolean(compliance?.includes('noncompliant'));
 
-export function edgeLabelPosition(source: THREE.Vector3, target: THREE.Vector3, id: string): THREE.Vector3 {
-  const midpoint = new THREE.Vector3().addVectors(source, target).multiplyScalar(0.5);
-  const offset = edgeOffsetVector(source, target, 10 + (stableHash(id) % 8));
-  midpoint.add(offset);
-  midpoint.z += 2;
-  return midpoint;
+  if (node.type === 'conditionalAccessPolicy') {
+    const state = metadataText(node, 'state')?.toLowerCase() ?? '';
+    const outcome = metadataText(node, 'caOutcome')?.toLowerCase() ?? '';
+    const result = (metadataText(node, 'result') ?? node.subtitle ?? '').toLowerCase();
+
+    if (
+      state === 'disabled' ||
+      result === 'notenabled' ||
+      result.includes('notenabled')
+    ) {
+      return {
+        badgeLabel: null,
+        badgeTone: null,
+        disabledStyle: true,
+        hollowDashed: true,
+        noncompliantRing: false,
+        stateLabel: 'Disabled',
+      };
+    }
+
+    if (
+      state === 'enabledforreportingbutnotenforced' ||
+      outcome === 'reportonlyfailure' ||
+      outcome === 'reportonlysuccess' ||
+      result.startsWith('reportonly')
+    ) {
+      return {
+        badgeLabel: null,
+        badgeTone: null,
+        disabledStyle: false,
+        hollowDashed: true,
+        noncompliantRing: false,
+        stateLabel: 'Report-only',
+      };
+    }
+  }
+
+  if (isVirtualTenantGroup(node)) {
+    return {
+      badgeLabel: null,
+      badgeTone: null,
+      disabledStyle: false,
+      hollowDashed: true,
+      noncompliantRing: false,
+      stateLabel: 'Built-in',
+    };
+  }
+
+  if (node.type === 'signInEvent') {
+    const result = metadataText(node, 'result')?.toLowerCase() ?? '';
+    const isFailure = result === 'failure' || node.label.toLowerCase().startsWith('failure');
+    if (isFailure) {
+      const hasBlockedByEdge = Boolean(
+        edges?.some(
+          (edge) =>
+            edge.type === 'blockedBy' &&
+            (edge.source === node.id || edge.target === node.id),
+        ),
+      );
+      return {
+        badgeLabel: hasBlockedByEdge ? 'Blocked' : 'Failed',
+        badgeTone: 'danger',
+        disabledStyle: false,
+        hollowDashed: false,
+        noncompliantRing: false,
+        stateLabel: null,
+      };
+    }
+  }
+
+  return {
+    badgeLabel: null,
+    badgeTone: null,
+    disabledStyle: false,
+    hollowDashed: false,
+    noncompliantRing,
+    stateLabel: null,
+  };
 }
 
 export function nodeSignalColor(node: TenantNode): string | undefined {
@@ -520,7 +627,11 @@ export function nodeSignalColor(node: TenantNode): string | undefined {
     if (outcome === 'blocked' || result === 'failure') {
       return '#ef4444';
     }
-    if (outcome === 'reportonlyfailure' || result.includes('reportonlyfailure') || result.includes('reportonlyinterrupted')) {
+    if (
+      outcome === 'reportonlyfailure' ||
+      result.includes('reportonlyfailure') ||
+      result.includes('reportonlyinterrupted')
+    ) {
       return '#f59e0b';
     }
     if (outcome === 'granted' || result === 'success') {
