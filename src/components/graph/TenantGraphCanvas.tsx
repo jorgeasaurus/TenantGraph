@@ -306,6 +306,8 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     svgRef.current?.classList.toggle('gr-far', k < K_FAR_THRESHOLD);
   }, [applyHitAreas]);
 
+  const isFlowLayoutRef = useRef(false);
+
   const applyPositions = useCallback(() => {
     const sim = simRef.current;
     if (!sim) {
@@ -320,6 +322,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     if (!linkForce) {
       return;
     }
+    const curved = isFlowLayoutRef.current;
     for (const link of linkForce.links()) {
       const group = edgeEls.current.get(link.edge.key);
       if (!group) {
@@ -331,27 +334,34 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
       const sy = source.y ?? 0;
       const tx = target.x ?? 0;
       const ty = target.y ?? 0;
-      const x1 = sx.toFixed(1);
-      const y1 = sy.toFixed(1);
-      const x2 = tx.toFixed(1);
-      const y2 = ty.toFixed(1);
+
+      let d: string;
+      let labelX = (sx + tx) / 2;
+      const labelY = (sy + ty) / 2;
+
+      if (curved) {
+        const dx = tx - sx;
+        if (Math.abs(dx) > 24) {
+          const bend = dx * 0.45;
+          const cx1 = sx + bend;
+          const cx2 = tx - bend;
+          d = `M${sx.toFixed(1)},${sy.toFixed(1)} C${cx1.toFixed(1)},${sy.toFixed(1)} ${cx2.toFixed(1)},${ty.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}`;
+        } else {
+          // Same-column link: gentle rightward arc so vertical neighbors stay distinct
+          const arcOffset = Math.min(54, Math.max(26, Math.abs(ty - sy) * 0.28));
+          const cx = (sx + tx) / 2 + arcOffset;
+          const cy = (sy + ty) / 2;
+          d = `M${sx.toFixed(1)},${sy.toFixed(1)} Q${cx.toFixed(1)},${cy.toFixed(1)} ${tx.toFixed(1)},${ty.toFixed(1)}`;
+          labelX = (sx + tx) / 2 + arcOffset * 0.5;
+        }
+      } else {
+        d = `M${sx.toFixed(1)},${sy.toFixed(1)} L${tx.toFixed(1)},${ty.toFixed(1)}`;
+      }
+
       const [hit, line, label] = group.children;
-      if (hit) {
-        hit.setAttribute('x1', x1);
-        hit.setAttribute('y1', y1);
-        hit.setAttribute('x2', x2);
-        hit.setAttribute('y2', y2);
-      }
-      if (line) {
-        line.setAttribute('x1', x1);
-        line.setAttribute('y1', y1);
-        line.setAttribute('x2', x2);
-        line.setAttribute('y2', y2);
-      }
-      label?.setAttribute(
-        'transform',
-        `translate(${((sx + tx) / 2).toFixed(1)},${((sy + ty) / 2).toFixed(1)})`,
-      );
+      hit?.setAttribute('d', d);
+      line?.setAttribute('d', d);
+      label?.setAttribute('transform', `translate(${labelX.toFixed(1)},${labelY.toFixed(1)})`);
     }
   }, []);
 
@@ -432,10 +442,10 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
         y1 = Math.max(y1, ny);
       }
 
-      // Leave clean margin for node labels and HUD pills
+      // Leave clean margin for node labels, flow lane headers, and HUD pills
       x0 -= 86;
       x1 += 86;
-      y0 -= 44;
+      y0 -= isFlowLayoutRef.current ? 78 : 44;
       y1 += 56;
 
       const padX = w < 520 ? 18 : 48;
@@ -676,20 +686,23 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     [activePathNodeIds, layoutMode, selectedNodeId, store, version],
   );
 
-  // Stable signature so clicking/dragging/pinning inside Causal Flow or Path never retriggers re-fit (M1)
+  // Stable signature so clicking/dragging/pinning inside Causal Flow or Path never retriggers re-fit (M1),
+  // while toggling Topology <-> Flow cleanly triggers a smooth layout transition & fit!
   const highlightSig = useMemo(() => {
     if (!highlight) {
       return '';
     }
+    const modeTag = highlight.dimOthers === false ? 'flow' : 'chain';
+    const laneTag = (highlight.lanes ?? []).map((lane) => `${lane.id}:${lane.count}`).join(',');
     const nKeys = [...highlight.nodes].sort().join(',');
-    const eKeys = [...highlight.edges].sort().join(',');
+    const eKeys = highlight.dimOthers === false ? '' : [...highlight.edges].sort().join(',');
     const sKeys = highlight.steps
       ? [...highlight.steps.entries()]
           .sort(([a], [b]) => a.localeCompare(b))
           .map(([k, v]) => `${k}:${v}`)
           .join(',')
       : '';
-    return `${nKeys}|${eKeys}|${sKeys}`;
+    return `${modeTag}|${laneTag}|${nKeys}|${eKeys}|${sKeys}`;
   }, [highlight]);
 
   // ---- Push visible structure & causal forces into simulation before paint ------------------
@@ -710,12 +723,14 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     lastHighlightSigRef.current = highlightSig;
 
     const colTargets = highlight?.columnTargets;
+    const isGeneralFlow = Boolean(highlight && highlight.dimOthers === false);
+    isFlowLayoutRef.current = Boolean(highlight?.lanes && highlight.lanes.length > 0);
     sim.force(
       'x',
       forceX<SvgGNode>((node) => {
         const target = colTargets?.get(node.key);
         return target ? target.x : 0;
-      }).strength((node) => (colTargets?.has(node.key) ? 0.48 : 0.035)),
+      }).strength((node) => (colTargets?.has(node.key) ? (isGeneralFlow ? 0.96 : 0.72) : 0.035)),
     );
     sim.force(
       'y',
@@ -729,16 +744,24 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
         if (!colTargets) {
           return 0.035;
         }
-        return colTargets.has(node.key) ? 0.28 : 0.06;
+        return colTargets.has(node.key) ? (isGeneralFlow ? 0.8 : 0.45) : 0.06;
       }),
     );
 
     const linkForce = sim.force('link') as ForceLink<SvgGNode, SimLink>;
     sim.nodes(visible.nodes);
     linkForce
+      .strength((link) => {
+        if (colTargets && (colTargets.has(link.edge.a) || colTargets.has(link.edge.b))) {
+          return isGeneralFlow ? 0.05 : 0.14;
+        }
+        const degA = degree.get(link.edge.a) ?? 1;
+        const degB = degree.get(link.edge.b) ?? 1;
+        return 1 / Math.min(degA, degB);
+      })
       .distance((link) => {
         if (colTargets?.has(link.edge.a) && colTargets?.has(link.edge.b)) {
-          return 185;
+          return isGeneralFlow ? 250 : 185;
         }
         return 86 + Math.min(170, Math.sqrt(link.fan) * 12);
       })
@@ -756,13 +779,22 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
 
     if (pendingResetFitRef.current || (beforeKeys.size <= 1 && visible.nodes.length > 0)) {
       pendingResetFitRef.current = false;
-      settle(colTargets ? highlight?.nodes : undefined);
+      settle(colTargets && highlight?.dimOthers !== false ? highlight?.nodes : undefined);
     } else if (highlightChanged && colTargets && colTargets.size > 0) {
-      sim.alpha(Math.max(sim.alpha(), 0.36)).restart();
+      sim.alpha(Math.max(sim.alpha(), isGeneralFlow ? 0.55 : 0.36)).restart();
       window.clearTimeout(fitTimerRef.current);
       fitTimerRef.current = window.setTimeout(() => {
         if (!dragRef.current) {
-          fit(true, highlight?.nodes);
+          fit(true, highlight?.dimOthers !== false ? highlight?.nodes : undefined);
+        }
+      }, 360);
+    } else if (highlightChanged) {
+      // Switching Flow -> Topology: smoothly relax back to organic radial layout and fit
+      sim.alpha(Math.max(sim.alpha(), 0.48)).restart();
+      window.clearTimeout(fitTimerRef.current);
+      fitTimerRef.current = window.setTimeout(() => {
+        if (!dragRef.current) {
+          fit(true);
         }
       }, 360);
     } else if (added > 0 || removed) {
@@ -1431,8 +1463,9 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   };
 
   // ---- Derived render classes (structure + highlight only) ----------------------------------
+  const dimHighlight = highlight?.dimOthers !== false ? highlight : null;
   const selectedHood =
-    !highlight && selectedNodeId && store.nodes.has(selectedNodeId)
+    !dimHighlight && selectedNodeId && store.nodes.has(selectedNodeId)
       ? store.neighbours(selectedNodeId)
       : null;
   const labelAttachedEdges = Boolean(selectedHood && selectedHood.size - 1 <= EDGE_LABEL_MAX);
@@ -1473,7 +1506,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
     >
       <svg
         ref={svgRef}
-        className={`gr-svg${selectedHood || highlight || selectedEdgeId ? ' gr-has-selection' : ''}`}
+        className={`gr-svg${selectedHood || dimHighlight || selectedEdgeId ? ' gr-has-selection' : ''}${highlight?.lanes?.length ? ' gr-flow-mode' : ''}`}
         tabIndex={0}
         role="application"
         aria-label="Tenant relationship graph canvas"
@@ -1503,17 +1536,48 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
         <rect className="gr-grid" width="100%" height="100%" fill="url(#gr-dots)" />
 
         <g ref={viewportRef}>
+          {highlight?.lanes && highlight.lanes.length > 0 && (
+            <g className="gr-flow-lanes" aria-hidden="true">
+              {highlight.lanes.map((lane) => {
+                const headerText = `${lane.label.toUpperCase()} · ${lane.count}`;
+                const pillWidth = Math.max(84, headerText.length * 6.4 + 20);
+                const pillY = lane.topY - 34;
+                return (
+                  <g key={lane.id} className="gr-flow-lane">
+                    <line
+                      className="gr-flow-lane-rail"
+                      x1={lane.x}
+                      y1={pillY + 14}
+                      x2={lane.x}
+                      y2={lane.bottomY}
+                    />
+                    <rect
+                      className="gr-flow-lane-pill"
+                      x={lane.x - pillWidth / 2}
+                      y={pillY - 11}
+                      width={pillWidth}
+                      height={22}
+                      rx={11}
+                    />
+                    <text className="gr-flow-lane-label" x={lane.x} y={pillY} dy="0.34em">
+                      {headerText}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
           <g className="gr-edges">
             {visible.edges.map((edge) => {
               const isSelectedEdge = Boolean(selectedEdgeId && edge.key === selectedEdgeId);
               const attached = Boolean(
                 selectedHood && (edge.a === selectedNodeId || edge.b === selectedNodeId),
               );
-              const inHighlight = Boolean(highlight && highlight.edges.has(edge.key));
-              const hlLabel = inHighlight ? highlight?.edgeLabels.get(edge.key) : undefined;
+              const inHighlight = Boolean(dimHighlight && dimHighlight.edges.has(edge.key));
+              const hlLabel = inHighlight ? dimHighlight?.edgeLabels.get(edge.key) : undefined;
 
-              const dimByEdgeSelect = Boolean(selectedEdgeId && !isSelectedEdge && !highlight && !selectedHood);
-              const stateCls = highlight
+              const dimByEdgeSelect = Boolean(selectedEdgeId && !isSelectedEdge && !dimHighlight && !selectedHood);
+              const stateCls = dimHighlight
                 ? inHighlight
                   ? ` gr-active gr-path${hlLabel ? ' gr-labelled' : ''}`
                   : ' gr-dim'
@@ -1554,8 +1618,8 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
                     setHoverTarget((current) => (current?.edge?.id === edge.key ? null : current));
                   }}
                 >
-                  <line className="gr-edge-hit" />
-                  <line className="gr-edge-line" />
+                  <path className="gr-edge-hit" />
+                  <path className="gr-edge-line" />
                   <g className="gr-edge-label">
                     <text dy="0.32em">{label}</text>
                   </g>
@@ -1576,8 +1640,8 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
                   ),
               );
 
-              const emphasisCls = highlight
-                ? highlight.nodes.has(node.key)
+              const emphasisCls = dimHighlight
+                ? dimHighlight.nodes.has(node.key)
                   ? ' gr-hl'
                   : ' gr-dim'
                 : selectedHood

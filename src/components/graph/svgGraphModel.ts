@@ -146,11 +146,24 @@ export interface ChangeResult {
   deferred: number;
 }
 
+export interface FlowLane {
+  bottomY: number;
+  count: number;
+  id: string;
+  label: string;
+  topY: number;
+  x: number;
+}
+
 export interface CanvasHighlight {
-  /** Causal / path left-to-right target X coordinates per node key. */
+  /** Causal / path left-to-right target X/Y coordinates per node key. */
   columnTargets?: ReadonlyMap<string, { x: number; y: number }>;
+  /** When false (general Flow mode), keep all visible nodes un-dimmed until a node is selected. */
+  dimOthers?: boolean;
   edgeLabels: ReadonlyMap<string, string>;
   edges: ReadonlySet<string>;
+  /** Left-to-right column headers & vertical rails rendered in Flow / Path mode. */
+  lanes?: readonly FlowLane[];
   nodes: ReadonlySet<string>;
   steps?: ReadonlyMap<string, number>;
 }
@@ -1168,12 +1181,24 @@ export function buildCausalHighlight(
     const edgeLabels = new Map<string, string>();
     const columnTargets = new Map<string, { x: number; y: number }>();
 
-    const spacing = 180;
+    const spacing = 220;
     const offset = ((pathIds.length - 1) * spacing) / 2;
+    const lanes: FlowLane[] = [];
 
     pathIds.forEach((id, index) => {
+      const x = index * spacing - offset;
       steps.set(id, index + 1);
-      columnTargets.set(id, { x: index * spacing - offset, y: 0 });
+      columnTargets.set(id, { x, y: 0 });
+      const laneLabel =
+        index === 0 ? 'Start' : index === pathIds.length - 1 ? 'Target' : `Step ${index + 1}`;
+      lanes.push({
+        id: `path-step-${index + 1}`,
+        label: laneLabel,
+        count: 1,
+        x,
+        topY: -64,
+        bottomY: 64,
+      });
     });
 
     for (let i = 0; i < pathIds.length - 1; i += 1) {
@@ -1190,7 +1215,16 @@ export function buildCausalHighlight(
       }
     }
 
-    return { nodes, edges, steps, edgeLabels, columnTargets };
+    if (lanes.length > 0) {
+      const sharedTopY = Math.min(...lanes.map((lane) => lane.topY));
+      const sharedBottomY = Math.max(...lanes.map((lane) => lane.bottomY));
+      for (const lane of lanes) {
+        lane.topY = sharedTopY;
+        lane.bottomY = sharedBottomY;
+      }
+    }
+
+    return { nodes, edges, steps, edgeLabels, columnTargets, lanes, dimOthers: true };
   }
 
   // 2. Causal Flow mode or active sign-in event subgraph: build clean left-to-right CA causal chain!
@@ -1208,6 +1242,7 @@ export function buildCausalHighlight(
     const edgeLabels = new Map<string, string>();
     const steps = new Map<string, number>();
     const columnTargets = new Map<string, { x: number; y: number }>();
+    const lanes: FlowLane[] = [];
 
     const actors: string[] = [];
     const resources: string[] = [];
@@ -1236,12 +1271,21 @@ export function buildCausalHighlight(
     }
 
     // Left-to-right columns: Actors (1) -> Sign-in Event (2) -> Cloud App (3) -> CA Policy (4)
-    const placeColumn = (keys: string[], x: number, stepNum: number) => {
+    const placeColumn = (keys: string[], x: number, stepNum: number, laneId: string, laneLabel: string) => {
       const gap = 104;
       const startY = -((keys.length - 1) * gap) / 2;
       keys.forEach((key, idx) => {
         columnTargets.set(key, { x, y: startY + idx * gap });
         steps.set(key, stepNum);
+      });
+      const halfSpan = Math.max(64, ((keys.length - 1) * gap) / 2 + 44);
+      lanes.push({
+        id: laneId,
+        label: laneLabel,
+        count: keys.length,
+        x,
+        topY: -halfSpan,
+        bottomY: halfSpan,
       });
     };
 
@@ -1261,24 +1305,160 @@ export function buildCausalHighlight(
     });
 
     if (actors.length > 0) {
-      placeColumn(actors, -300, 1);
+      placeColumn(actors, -300, 1, 'ca-actors', 'Actor & Origin');
     }
     columnTargets.set(primarySignIn.key, { x: -105, y: 0 });
     steps.set(primarySignIn.key, actors.length > 0 ? 2 : 1);
+    lanes.push({
+      id: 'ca-signin',
+      label: 'Sign-In Event',
+      count: 1,
+      x: -105,
+      topY: -72,
+      bottomY: 72,
+    });
 
     const signInStep = steps.get(primarySignIn.key) ?? 1;
     if (resources.length > 0) {
-      placeColumn(resources, 100, signInStep + 1);
+      placeColumn(resources, 100, signInStep + 1, 'ca-resources', 'Device & App');
     }
     if (policies.length > 0) {
       placeColumn(
         policies,
         resources.length > 0 ? 320 : 140,
         signInStep + (resources.length > 0 ? 2 : 1),
+        'ca-policies',
+        'CA Policies',
       );
     }
 
-    return { nodes, edges, steps, edgeLabels, columnTargets };
+    if (lanes.length > 0) {
+      const sharedTopY = Math.min(...lanes.map((lane) => lane.topY));
+      const sharedBottomY = Math.max(...lanes.map((lane) => lane.bottomY));
+      for (const lane of lanes) {
+        lane.topY = sharedTopY;
+        lane.bottomY = sharedBottomY;
+      }
+    }
+
+    return { nodes, edges, steps, edgeLabels, columnTargets, lanes, dimOthers: true };
+  }
+
+  // 3. General Flow mode: organize all visible canvas nodes into left-to-right Intune/Entra causal lanes
+  if (options.layoutMode === 'causalFlow' && store.nodes.size > 0) {
+    const laneDefs: ReadonlyArray<{
+      id: string;
+      label: string;
+      types: ReadonlySet<TenantNodeType>;
+    }> = [
+      {
+        id: 'flow-identity',
+        label: 'Identity',
+        types: new Set<TenantNodeType>(['user', 'directoryRole', 'networkLocation', 'signInEvent']),
+      },
+      {
+        id: 'flow-devices',
+        label: 'Devices',
+        types: new Set<TenantNodeType>(['device']),
+      },
+      {
+        id: 'flow-groups',
+        label: 'Groups',
+        types: new Set<TenantNodeType>(['group']),
+      },
+      {
+        id: 'flow-workloads',
+        label: 'Apps & Policies',
+        types: new Set<TenantNodeType>([
+          'app',
+          'cloudApp',
+          'appAssignment',
+          'compliancePolicy',
+          'settingsCatalogPolicy',
+          'deviceConfigurationProfile',
+          'enrollmentProfile',
+          'conditionalAccessPolicy',
+        ]),
+      },
+      {
+        id: 'flow-guardrails',
+        label: 'Guardrails',
+        types: new Set<TenantNodeType>(['assignmentFilter', 'scopeTag']),
+      },
+    ];
+
+    const buckets = new Map<string, { label: string; nodes: SvgGNode[] }>();
+    for (const def of laneDefs) {
+      buckets.set(def.id, { label: def.label, nodes: [] });
+    }
+
+    for (const node of store.nodes.values()) {
+      const def = laneDefs.find((candidate) => candidate.types.has(node.nodeType)) ?? laneDefs[3];
+      buckets.get(def.id)!.nodes.push(node);
+    }
+
+    const activeBuckets = laneDefs
+      .map((def) => ({ id: def.id, ...buckets.get(def.id)! }))
+      .filter((bucket) => bucket.nodes.length > 0);
+
+    if (activeBuckets.length === 0) {
+      return null;
+    }
+
+    const nodes = new Set<string>(store.nodes.keys());
+    const edges = new Set<string>(store.edges.keys());
+    const edgeLabels = new Map<string, string>();
+    const columnTargets = new Map<string, { x: number; y: number }>();
+    const lanes: FlowLane[] = [];
+
+    const laneSpacing = activeBuckets.length >= 4 ? 250 : 275;
+    const xOffset = ((activeBuckets.length - 1) * laneSpacing) / 2;
+
+    activeBuckets.forEach((bucket, laneIndex) => {
+      const x = laneIndex * laneSpacing - xOffset;
+      const sorted = [...bucket.nodes].sort((a, b) => {
+        if (a.key === store.focusKey) return -1;
+        if (b.key === store.focusKey) return 1;
+        if (a.type !== b.type) return a.type === 'object' ? -1 : 1;
+        const aLabel = a.type === 'object' ? a.node.label : aggregateLabel(a);
+        const bLabel = b.type === 'object' ? b.node.label : aggregateLabel(b);
+        return aLabel.localeCompare(bLabel);
+      });
+
+      const gap = sorted.length > 10 ? 64 : sorted.length > 6 ? 76 : 92;
+      const startY = -((sorted.length - 1) * gap) / 2;
+      sorted.forEach((node, idx) => {
+        columnTargets.set(node.key, { x, y: startY + idx * gap });
+      });
+
+      const halfSpan = Math.max(76, ((sorted.length - 1) * gap) / 2 + 44);
+      lanes.push({
+        id: bucket.id,
+        label: bucket.label,
+        count: sorted.length,
+        x,
+        topY: -halfSpan,
+        bottomY: halfSpan,
+      });
+    });
+
+    if (lanes.length > 0) {
+      const sharedTopY = Math.min(...lanes.map((lane) => lane.topY));
+      const sharedBottomY = Math.max(...lanes.map((lane) => lane.bottomY));
+      for (const lane of lanes) {
+        lane.topY = sharedTopY;
+        lane.bottomY = sharedBottomY;
+      }
+    }
+
+    return {
+      nodes,
+      edges,
+      edgeLabels,
+      columnTargets,
+      lanes,
+      dimOthers: false,
+    };
   }
 
   return null;

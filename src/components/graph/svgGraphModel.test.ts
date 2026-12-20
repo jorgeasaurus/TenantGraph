@@ -414,4 +414,52 @@ describe('SvgGraphStore focus-first progressive model', () => {
       'noncompliant',
     );
   });
+
+  it('builds left-to-right Intune/Entra causal lanes in general Flow mode without requiring a sign-in or path', () => {
+    const graph: TenantGraph = {
+      nodes: [
+        makeNode('user:mark', 'user', 'Mark Scout'),
+        makeNode('device:win11', 'device', 'MDR-MARK-WIN11'),
+        makeNode('group:mdr', 'group', 'Macrodata Refinement'),
+        makeNode('app:kier', 'app', 'Kier Keeper'),
+        makeNode('assignmentFilter:f1', 'assignmentFilter', 'Corporate Devices'),
+      ],
+      edges: [
+        makeEdge('e1', 'user:mark', 'device:win11', 'primaryUser'),
+        makeEdge('e2', 'user:mark', 'group:mdr', 'memberOf'),
+        makeEdge('e3', 'group:mdr', 'app:kier', 'target'),
+        makeEdge('e4', 'app:kier', 'assignmentFilter:f1', 'filteredBy'),
+      ],
+    };
+
+    const store = new SvgGraphStore();
+    store.syncFromGraph(graph, { centralNodeId: 'user:mark' });
+    store.expandObjectNode('group:mdr', graph);
+    store.expandObjectNode('app:kier', graph);
+
+    // Topology mode returns null highlight (organic radial d3-force)
+    expect(buildCausalHighlight(store, { layoutMode: 'hopRing' })).toBeNull();
+
+    // Flow mode organizes all visible nodes into ordered left-to-right causal lanes
+    const flowHl = buildCausalHighlight(store, { layoutMode: 'causalFlow' });
+    expect(flowHl).not.toBeNull();
+    expect(flowHl?.dimOthers).toBe(false);
+    expect(flowHl?.lanes?.map((lane) => lane.label)).toEqual([
+      'Identity',
+      'Devices',
+      'Groups',
+      'Apps & Policies',
+      'Guardrails',
+    ]);
+
+    const userX = flowHl?.columnTargets?.get('user:mark')?.x ?? 0;
+    const deviceX = flowHl?.columnTargets?.get('device:win11')?.x ?? 0;
+    const groupX = flowHl?.columnTargets?.get('group:mdr')?.x ?? 0;
+    const appX = flowHl?.columnTargets?.get('app:kier')?.x ?? 0;
+    const filterX = flowHl?.columnTargets?.get('assignmentFilter:f1')?.x ?? 0;
+    expect(userX).toBeLessThan(deviceX);
+    expect(deviceX).toBeLessThan(groupX);
+    expect(groupX).toBeLessThan(appX);
+    expect(appX).toBeLessThan(filterX);
+  });
 });

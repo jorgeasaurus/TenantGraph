@@ -80,18 +80,48 @@
   fill: var(--border, rgba(148, 163, 184, 0.22));
 }
 
+/* ---- Flow Mode Lane Columns --------------------------------------------------------------- */
+.gr-flow-lanes {
+  pointer-events: none;
+}
+
+.gr-flow-lane-rail {
+  stroke: rgba(148, 163, 184, 0.16);
+  stroke-width: 1;
+  stroke-dasharray: 4 6;
+  vector-effect: non-scaling-stroke;
+}
+
+.gr-flow-lane-pill {
+  fill: rgba(11, 17, 29, 0.92);
+  stroke: rgba(102, 187, 255, 0.28);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.gr-flow-lane-label {
+  fill: #94a3b8;
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-anchor: middle;
+}
+
 /* ---- Edges (razor-sharp non-scaling-stroke) ----------------------------------------------- */
 .gr-edge {
   cursor: pointer;
 }
 
 .gr-edge-hit {
+  fill: none;
   stroke: transparent;
   stroke-width: 11;
   vector-effect: non-scaling-stroke;
 }
 
 .gr-edge-line {
+  fill: none;
   stroke: rgba(148, 163, 184, 0.44);
   stroke-width: 1.15;
   stroke-linecap: round;
