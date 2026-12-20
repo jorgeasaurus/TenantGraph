@@ -20,7 +20,7 @@ import {
 } from '../../utils/graphUtils';
 import { nodeTypesForZone } from '../../utils/graphZones';
 import { graphZoneDefinitions, type GraphZoneId } from '../../utils/typePresentation';
-import type { GraphLayoutMode } from '../graph/graphLayout';
+import type { GraphLayoutMode } from '../graph/svgGraphModel';
 
 const defaultGraphObjectLimit = 180;
 const graphObjectLimitStep = 180;
@@ -79,6 +79,7 @@ export type WorkspaceAction =
   | { type: 'applyQuickLens'; lens: QuickLensId }
   | { type: 'centerOnNode'; nodeId: string }
   | { type: 'clearPath' }
+  | { type: 'clearSelection' }
   | { type: 'closeInspector' }
   | { type: 'closeLeftDrawer' }
   | { type: 'expandFailed'; error: string }
@@ -162,6 +163,13 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         pinnedPathSourceId: undefined,
         pathTargetId: undefined,
         layoutMode: state.viewMode === 'flow' ? 'causalFlow' : 'auto',
+      };
+    case 'clearSelection':
+      return {
+        ...state,
+        inspectorOpen: false,
+        selectedEdgeId: undefined,
+        selectedNodeId: undefined,
       };
     case 'closeInspector':
       return { ...state, inspectorOpen: false, selectedEdgeId: undefined };

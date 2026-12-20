@@ -19,8 +19,51 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import type { TenantNode } from '../../models/tenantGraph';
+import type { ReactElement } from 'react';
+import type { TenantNode, TenantNodeType } from '../../models/tenantGraph';
 import { metadataText } from '../../utils/graphUtils';
+
+type SvgIconProps = {
+  'aria-hidden': true;
+  className: string;
+  height: number;
+  strokeWidth: number;
+  width: number;
+  x: number;
+  y: number;
+};
+
+type IconRenderer = (props: SvgIconProps) => ReactElement;
+
+const renderByType: Record<TenantNodeType, IconRenderer> = {
+  app: (p) => <AppWindow {...p} />,
+  appAssignment: (p) => <GitBranch {...p} />,
+  assignmentFilter: (p) => <Filter {...p} />,
+  cloudApp: (p) => <Cloud {...p} />,
+  compliancePolicy: (p) => <FileCheck2 {...p} />,
+  conditionalAccessPolicy: (p) => <ShieldAlert {...p} />,
+  device: (p) => <Monitor {...p} />,
+  deviceConfigurationProfile: (p) => <Settings {...p} />,
+  directoryRole: (p) => <ShieldCheck {...p} />,
+  enrollmentProfile: (p) => <ClipboardCheck {...p} />,
+  group: (p) => <Users {...p} />,
+  networkLocation: (p) => <MapPin {...p} />,
+  scopeTag: (p) => <Tag {...p} />,
+  settingsCatalogPolicy: (p) => <SlidersHorizontal {...p} />,
+  signInEvent: (p) => <Activity {...p} />,
+  user: (p) => <User {...p} />,
+};
+
+function renderDeviceIcon(node: Pick<TenantNode, 'metadata' | 'subtitle'>, props: SvgIconProps): ReactElement {
+  const os = (metadataText(node, 'os') ?? node.subtitle ?? '').toLowerCase();
+  if (os.includes('ios') || os.includes('ipad') || os.includes('android') || os.includes('iphone')) {
+    return <Smartphone {...props} />;
+  }
+  if (os.includes('mac')) {
+    return <Laptop {...props} />;
+  }
+  return <Monitor {...props} />;
+}
 
 export function SvgNodeIcon({
   node,
@@ -30,8 +73,8 @@ export function SvgNodeIcon({
   size: number;
 }) {
   const half = size / 2;
-  const props = {
-    'aria-hidden': true as const,
+  const props: SvgIconProps = {
+    'aria-hidden': true,
     className: 'gr-node-icon',
     height: size,
     strokeWidth: 1.85,
@@ -41,50 +84,9 @@ export function SvgNodeIcon({
   };
 
   if (node.type === 'device') {
-    const os = (metadataText(node, 'os') ?? node.subtitle ?? '').toLowerCase();
-    if (os.includes('ios') || os.includes('ipad') || os.includes('android') || os.includes('iphone')) {
-      return <Smartphone {...props} />;
-    }
-    if (os.includes('mac')) {
-      return <Laptop {...props} />;
-    }
-    return <Monitor {...props} />;
+    return renderDeviceIcon(node, props);
   }
-
-  switch (node.type) {
-    case 'app':
-      return <AppWindow {...props} />;
-    case 'appAssignment':
-      return <GitBranch {...props} />;
-    case 'assignmentFilter':
-      return <Filter {...props} />;
-    case 'cloudApp':
-      return <Cloud {...props} />;
-    case 'compliancePolicy':
-      return <FileCheck2 {...props} />;
-    case 'conditionalAccessPolicy':
-      return <ShieldAlert {...props} />;
-    case 'deviceConfigurationProfile':
-      return <Settings {...props} />;
-    case 'directoryRole':
-      return <ShieldCheck {...props} />;
-    case 'enrollmentProfile':
-      return <ClipboardCheck {...props} />;
-    case 'group':
-      return <Users {...props} />;
-    case 'networkLocation':
-      return <MapPin {...props} />;
-    case 'scopeTag':
-      return <Tag {...props} />;
-    case 'settingsCatalogPolicy':
-      return <SlidersHorizontal {...props} />;
-    case 'signInEvent':
-      return <Activity {...props} />;
-    case 'user':
-      return <User {...props} />;
-    default:
-      return <Monitor {...props} />;
-  }
+  return (renderByType[node.type] ?? renderByType.device)(props);
 }
 
 export function SvgPinBadge({ r }: { r: number }) {

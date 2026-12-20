@@ -7,7 +7,11 @@ import { QuickStartBar, type QuickStartScenarioId } from '../demo/QuickStartBar'
 import { SampleTenantGuide } from '../demo/SampleTenantGuide';
 import { InspectorDrawer } from '../details/InspectorDrawer';
 import { GraphOverlays } from '../graph/GraphOverlays';
-import { TenantGraphCanvas, type TenantGraphCanvasHandle } from '../graph/TenantGraphCanvas';
+import {
+  TenantGraphCanvas,
+  type TenantGraphCanvasHandle,
+  type TenantGraphCanvasStats,
+} from '../graph/TenantGraphCanvas';
 import { CommandOmnibox } from './CommandOmnibox';
 import { LeftDrawer } from './LeftDrawer';
 import { Toolbar } from './Toolbar';
@@ -31,6 +35,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   const canvasRef = useRef<TenantGraphCanvasHandle>(null);
   const [sampleGuideOpen, setSampleGuideOpen] = useState(false);
   const [quickStartDismissed, setQuickStartDismissed] = useState(false);
+  const [canvasStats, setCanvasStats] = useState<TenantGraphCanvasStats | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const { actions, derived, state } = useTenantGraphWorkspace(client);
@@ -299,6 +304,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
       } else if (key === 'e' && derived.selectedNode) {
         event.preventDefault();
         actions.openInspector('overview');
+        canvasRef.current?.expandNode(derived.selectedNode.id);
         void actions.expandNode(derived.selectedNode);
       } else if (key === 'p' && derived.selectedNode) {
         event.preventDefault();
@@ -414,7 +420,8 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             layoutMode={effectiveLayoutMode}
             selectedEdgeId={state.selectedEdgeId}
             selectedNodeId={state.selectedNodeId}
-            onClearSelection={actions.closeInspector}
+            onCanvasStatsChange={setCanvasStats}
+            onClearSelection={actions.clearSelection}
             onExpandNode={(nodeId) => {
               const target = state.graph.nodes.find((candidate) => candidate.id === nodeId);
               if (target) {
@@ -428,13 +435,13 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           <GraphOverlays
             activeFilterCount={derived.activeFilterCount}
             canCenterSelected={Boolean(state.selectedNodeId && state.selectedNodeId !== state.centralNodeId)}
-            edgeCount={derived.visibleGraph.edges.length}
+            edgeCount={canvasStats?.edgeCount ?? derived.visibleGraph.edges.length}
             hygieneCriticalCount={derived.hygieneCounts.critical}
             hygieneWarningCount={derived.hygieneCounts.warning}
             leftStackTop={graphLimitOverlay}
             legendOpen={state.legendOpen}
             loading={Boolean(state.loading || state.busyNodeId)}
-            nodeCount={derived.visibleGraph.nodes.length}
+            nodeCount={canvasStats?.nodeCount ?? derived.visibleGraph.nodes.length}
             totalNodeCount={derived.graphLimitResult.totalNodeCount}
             onCenterSelected={() => state.selectedNodeId && actions.centerOnNode(state.selectedNodeId)}
             onFitGraph={() => canvasRef.current?.fitView()}
@@ -514,7 +521,13 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             onCopyEvidence={copyEvidence}
             onCopyEvidenceJson={copyEvidenceJson}
             onCopyText={(value, label) => copyToClipboard(value, label)}
-            onExpand={() => derived.selectedNode && void actions.expandNode(derived.selectedNode)}
+            onExpand={() => {
+              if (!derived.selectedNode) {
+                return;
+              }
+              canvasRef.current?.expandNode(derived.selectedNode.id);
+              void actions.expandNode(derived.selectedNode);
+            }}
             onFocusPathStep={actions.focusPathStep}
             onPathTargetChange={actions.setPathTarget}
             onProjectSignInEvent={actions.projectSignInEvent}

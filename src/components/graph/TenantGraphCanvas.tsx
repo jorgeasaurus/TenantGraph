@@ -222,7 +222,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
   const lastClickRef = useRef({ key: '', t: 0 });
   const lastBgTapRef = useRef({ t: 0, x: 0, y: 0 });
   const pointersRef = useRef(new Map<number, { touch: boolean; x: number; y: number }>());
-  const coarseRef = useRef(isCoarsePointer());
+  const coarseRef = useRef(false);
   const hitKRef = useRef(0);
   const pendingResetFitRef = useRef(false);
   const lastPointerPosRef = useRef({ x: 0, y: 0 });
@@ -230,6 +230,7 @@ export function TenantGraphCanvas(props: TenantGraphCanvasProps) {
 
   const cbRef = useRef(props);
   useLayoutEffect(() => {
+    coarseRef.current = isCoarsePointer();
     cbRef.current = props;
   });
 

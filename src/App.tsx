@@ -66,11 +66,15 @@ function DevStressAppShell({ onSignOut }: { onSignOut: () => void }) {
       return undefined;
     }
     let active = true;
-    void import('./demo/stressTenantClient').then(({ stressTenantClient }) => {
-      if (active) {
-        setStressClient(stressTenantClient);
-      }
-    });
+    void import('./demo/stressTenantClient')
+      .then(({ stressTenantClient }) => {
+        if (active) {
+          setStressClient(stressTenantClient);
+        }
+      })
+      .catch(() => {
+        // Dev-only stress fixture failed to load; keep loading fallback safely.
+      });
     return () => {
       active = false;
     };

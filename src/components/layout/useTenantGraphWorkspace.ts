@@ -7,7 +7,7 @@ import type { SignInEvent } from '../../models/signInLog';
 import type { TenantNode, TenantNodeType, TenantRelationshipType } from '../../models/tenantGraph';
 import { enabledKeys, nodeExpansionState } from '../../utils/graphUtils';
 import type { GraphZoneId } from '../../utils/typePresentation';
-import type { GraphLayoutMode } from '../graph/graphLayout';
+import type { GraphLayoutMode } from '../graph/svgGraphModel';
 import {
   initialWorkspaceState,
   workspaceReducer,
@@ -123,10 +123,12 @@ export function useTenantGraphWorkspace(client: GraphClient) {
 
   const pinPath = useCallback(
     (sourceId: string, targetId: string) => {
+      const existingIds = new Set(state.graph.nodes.map((candidate) => candidate.id));
+      const remoteById = new Map(state.remoteResults.map((candidate) => [candidate.id, candidate]));
       const extraNodes: TenantNode[] = [];
       for (const id of [sourceId, targetId]) {
-        if (!state.graph.nodes.some((candidate) => candidate.id === id)) {
-          const remote = state.remoteResults.find((candidate) => candidate.id === id);
+        if (!existingIds.has(id)) {
+          const remote = remoteById.get(id);
           if (remote) {
             extraNodes.push(remote);
           }
@@ -198,6 +200,7 @@ export function useTenantGraphWorkspace(client: GraphClient) {
       applyQuickLens: (lens: QuickLensId) => dispatch({ type: 'applyQuickLens', lens }),
       centerOnNode: (nodeId: string) => dispatch({ type: 'centerOnNode', nodeId }),
       clearPath: () => dispatch({ type: 'clearPath' }),
+      clearSelection: () => dispatch({ type: 'clearSelection' }),
       closeInspector: () => dispatch({ type: 'closeInspector' }),
       closeLeftDrawer: () => dispatch({ type: 'closeLeftDrawer' }),
       expandNode,
