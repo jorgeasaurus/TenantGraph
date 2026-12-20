@@ -1199,6 +1199,13 @@ function buildNodeBatch(
       }
 
       void main() {
+        float idx = floor(max(0.0, vGlyphIndex) + 0.5);
+        float cellCol = mod(idx, 4.0);
+        float cellRow = floor(idx / 4.0);
+        vec2 localUv = clamp((vUv - 0.16) / 0.68, 0.0, 1.0);
+        vec2 atlasUv = vec2((cellCol + localUv.x) / 4.0, (3.0 - cellRow + localUv.y) / 4.0);
+        vec4 glyph = texture2D(uIconAtlas, atlasUv);
+
         if (vOpacity < 0.02) discard;
 
         vec2 p = vUv * 2.0 - 1.0;
@@ -1224,16 +1231,9 @@ function buildNodeBatch(
         vec3 borderCol = mix(vColor, vec3(0.98, 0.99, 1.0), selected * 0.45 + hovered * 0.2);
         vec3 col = mix(fillCol, borderCol, borderBand);
 
-        if (vGlyphIndex >= 0.0 && cardMask > 0.05) {
-          float idx = floor(vGlyphIndex + 0.5);
-          float cellCol = mod(idx, 4.0);
-          float cellRow = floor(idx / 4.0);
-          vec2 localUv = clamp((vUv - 0.16) / 0.68, 0.0, 1.0);
-          vec2 atlasUv = vec2((cellCol + localUv.x) / 4.0, (3.0 - cellRow + localUv.y) / 4.0);
-          vec4 glyph = texture2D(uIconAtlas, atlasUv);
-          float inside = step(0.16, vUv.x) * step(vUv.x, 0.84) * step(0.16, vUv.y) * step(vUv.y, 0.84);
-          col = mix(col, vec3(0.95, 0.97, 1.0), glyph.a * inside * 0.96);
-        }
+        float showGlyph = step(-0.5, vGlyphIndex) * step(0.05, cardMask);
+        float inside = step(0.16, vUv.x) * step(vUv.x, 0.84) * step(0.16, vUv.y) * step(vUv.y, 0.84);
+        col = mix(col, vec3(0.95, 0.97, 1.0), glyph.a * inside * showGlyph * 0.96);
 
         float signalMask = 0.0;
         if (hasSignal > 0.5) {

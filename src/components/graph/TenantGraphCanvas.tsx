@@ -1,5 +1,6 @@
-import { useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react';
+import { useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import type { TenantGraph } from '../../models/tenantGraph';
+import { relatedEdges } from '../../utils/graphUtils';
 import { describeHover } from './graphHoverCopy';
 import { GraphLabelLayer, type GraphLabelLayerHandle } from './GraphLabelLayer';
 import type { GraphLayoutMode, ResolvedGraphLayoutMode } from './graphLayout';
@@ -24,6 +25,7 @@ export type TenantGraphCanvasProps = {
   selectedNodeId?: string;
   tilt25D?: boolean;
   onLayoutModeChange?: (mode: GraphLayoutMode) => void;
+  onOpenInspector?: () => void;
   onResolvedLayoutModeChange?: (mode: ResolvedGraphLayoutMode) => void;
   onSelectCluster?: (zoneId: string) => void;
   onSelectEdge: (edgeId: string) => void;
@@ -43,6 +45,7 @@ export function TenantGraphCanvas({
   selectedEdgeId,
   selectedNodeId,
   tilt25D = false,
+  onOpenInspector,
   onResolvedLayoutModeChange,
   onSelectCluster,
   onSelectEdge,
@@ -77,12 +80,41 @@ export function TenantGraphCanvas({
 
   const hoverCopy = useMemo(() => (hover ? describeHover(hover, graph) : undefined), [graph, hover]);
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Enter' && selectedNodeId) {
+      event.preventDefault();
+      onOpenInspector?.();
+      return;
+    }
+
+    if (event.key === 'n' || event.key === 'N') {
+      if (graph.nodes.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      const neighbors = selectedNodeId
+        ? relatedEdges(graph, selectedNodeId).map((edge) =>
+            edge.source === selectedNodeId ? edge.target : edge.source,
+          )
+        : [];
+      const pool = neighbors.length > 0 ? [...new Set(neighbors)] : graph.nodes.map((node) => node.id);
+      const currentIdx = selectedNodeId ? pool.indexOf(selectedNodeId) : -1;
+      const step = event.shiftKey ? -1 : 1;
+      const nextId = pool[(currentIdx + step + pool.length) % pool.length];
+      if (nextId) {
+        onSelectNode(nextId);
+      }
+    }
+  };
+
   return (
     <section
-      aria-label="Interactive tenant relationship graph. Use the toolbar and sidebar controls to search, filter, reset, and inspect objects."
+      aria-label="Interactive tenant relationship graph. Press Command+K or slash to search, N to cycle connected nodes, Enter to inspect, F to fit view."
       className="graph-canvas"
       data-guide={dataGuide}
+      tabIndex={0}
       ref={containerRef}
+      onKeyDown={handleKeyDown}
     >
       <GraphLabelLayer ref={labelLayerRef} />
       {hover && hoverCopy && (

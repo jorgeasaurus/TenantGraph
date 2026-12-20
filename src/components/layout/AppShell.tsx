@@ -1,12 +1,13 @@
-import { useMemo, useRef, useState } from 'react';
-import { Filter, Network, Search, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Info } from 'lucide-react';
 import type { GraphClient } from '../../graph/client';
+import { QuickStartBar, type QuickStartScenarioId } from '../demo/QuickStartBar';
 import { SampleTenantGuide } from '../demo/SampleTenantGuide';
+import { InspectorDrawer } from '../details/InspectorDrawer';
 import { GraphOverlays } from '../graph/GraphOverlays';
-import type { ResolvedGraphLayoutMode } from '../graph/graphLayout';
-import { RelationshipInspector } from '../graph/RelationshipInspector';
 import { TenantGraphCanvas, type TenantGraphCanvasHandle } from '../graph/TenantGraphCanvas';
-import { Sidebar } from './Sidebar';
+import { CommandOmnibox } from './CommandOmnibox';
+import { LeftDrawer } from './LeftDrawer';
 import { Toolbar } from './Toolbar';
 import { useTenantGraphWorkspace } from './useTenantGraphWorkspace';
 import { useWorkspaceMotion } from './useWorkspaceMotion';
@@ -18,32 +19,277 @@ type AppShellProps = {
   onSignOut: () => void;
 };
 
+type ToastMessage = {
+  id: number;
+  text: string;
+  tone: 'success' | 'info' | 'error';
+};
+
 export function AppShell({ accountName, client, isSampleTenant = false, onSignOut }: AppShellProps) {
   const canvasRef = useRef<TenantGraphCanvasHandle>(null);
-  const [sampleGuideDismissed, setSampleGuideDismissed] = useState(false);
+  const [sampleGuideOpen, setSampleGuideOpen] = useState(false);
+  const [quickStartDismissed, setQuickStartDismissed] = useState(false);
   const [tilt25D, setTilt25D] = useState(false);
-  const [resolvedLayoutMode, setResolvedLayoutMode] = useState<ResolvedGraphLayoutMode>('hopRing');
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
   const { actions, derived, state } = useTenantGraphWorkspace(client);
   const activePathNodeIds = useMemo(() => {
-    if (!state.pathTargetId || !derived.readablePath || derived.readablePath.steps.length === 0) {
+    if ((!state.pathTargetId && !state.pinnedPathSourceId) || !derived.readablePath || derived.readablePath.steps.length === 0) {
       return undefined;
     }
     return [
       derived.readablePath.steps[0].from.id,
       ...derived.readablePath.steps.map((step) => step.to.id),
     ];
-  }, [derived.readablePath, state.pathTargetId]);
+  }, [derived.readablePath, state.pathTargetId, state.pinnedPathSourceId]);
+  const effectiveLayoutMode =
+    state.viewMode === 'flow' ? 'causalFlow' : state.layoutMode;
   const shellRef = useWorkspaceMotion({
     inspectorOpen: state.inspectorOpen,
     loading: Boolean(state.loading || state.busyNodeId),
     selectedNodeId: state.selectedNodeId,
   });
-  const guideOpen = isSampleTenant && !sampleGuideDismissed;
-  const resetGraph = () => {
+
+  const showToast = useCallback((text: string, tone: ToastMessage['tone'] = 'success') => {
+    setToast({ id: Date.now(), text, tone });
+    if (toastTimerRef.current !== undefined) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = undefined;
+    }, 2400);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (toastTimerRef.current !== undefined) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const copyToClipboard = useCallback(
+    async (text: string, label: string) => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const input = document.createElement('textarea');
+          input.value = text;
+          input.style.position = 'fixed';
+          input.style.opacity = '0';
+          document.body.appendChild(input);
+          input.select();
+          document.execCommand('copy');
+          input.remove();
+        }
+        showToast(`${label} copied to clipboard`, 'success');
+      } catch {
+        showToast(`Could not copy ${label.toLowerCase()} to clipboard`, 'error');
+      }
+    },
+    [showToast],
+  );
+
+  const copyEvidence = useCallback(() => {
+    void copyToClipboard(derived.investigationSummary, 'Investigation evidence (Markdown)');
+  }, [copyToClipboard, derived.investigationSummary]);
+
+  const copyEvidenceJson = useCallback(() => {
+    void copyToClipboard(derived.investigationSummaryJson, 'Investigation evidence (JSON)');
+  }, [copyToClipboard, derived.investigationSummaryJson]);
+
+  const copyTenantEvidence = useCallback(() => {
+    void copyToClipboard(derived.tenantInvestigationSummary, 'Tenant hygiene evidence (Markdown)');
+  }, [copyToClipboard, derived.tenantInvestigationSummary]);
+
+  const copyTenantEvidenceJson = useCallback(() => {
+    void copyToClipboard(derived.tenantInvestigationSummaryJson, 'Tenant hygiene evidence (JSON)');
+  }, [copyToClipboard, derived.tenantInvestigationSummaryJson]);
+
+  const runQuickStartScenario = useCallback(
+    (scenario: QuickStartScenarioId) => {
+      setQuickStartDismissed(true);
+
+      if (scenario === 'broadAssignments') {
+        const targetNode =
+          state.graph.nodes.find((node) => /kier keeper/i.test(node.label)) ??
+          state.graph.nodes.find((node) => node.type === 'group' && /all users|all devices/i.test(node.label)) ??
+          state.graph.nodes.find((node) => node.type === 'app') ??
+          state.graph.nodes[0];
+
+        if (targetNode) {
+          actions.selectNode(targetNode.id, { openInspector: true, tab: 'overview', expandDepth: 2 });
+        } else {
+          actions.setViewMode('hygiene');
+        }
+        return;
+      }
+
+      if (scenario === 'blockedSignIn') {
+        const userNode =
+          state.graph.nodes.find((node) => node.type === 'user' && /mark/i.test(node.label)) ??
+          state.graph.nodes.find((node) => node.type === 'user') ??
+          state.graph.nodes[0];
+
+        actions.setViewMode('flow');
+        if (userNode) {
+          actions.selectNode(userNode.id, { openInspector: true, tab: 'signins' });
+        } else {
+          actions.openInspector('signins');
+        }
+        return;
+      }
+
+      // tracePolicyPath
+      const sourceNode =
+        state.graph.nodes.find((node) => node.type === 'user' && /mark/i.test(node.label)) ??
+        state.graph.nodes.find((node) => node.type === 'user') ??
+        state.graph.nodes[0];
+
+      actions.setDepth(2);
+      actions.setViewMode('flow');
+      if (sourceNode) {
+        actions.selectNode(sourceNode.id, { openInspector: true, tab: 'path', expandDepth: 2 });
+      } else {
+        actions.openInspector('path');
+      }
+    },
+    [actions, state.graph.nodes],
+  );
+
+  const resetGraph = useCallback(() => {
     void actions.loadGraph().finally(() => {
       canvasRef.current?.resetView();
     });
-  };
+  }, [actions]);
+
+  // Global keyboard shortcuts (Cmd/Ctrl+K, /, Esc layered dismiss, history, inspector tabs, copy evidence)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const inEditable = isEditableElement(target);
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        actions.setOmniboxOpen(!state.omniboxOpen);
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'c') {
+        event.preventDefault();
+        copyEvidence();
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (state.omniboxOpen) {
+          event.preventDefault();
+          actions.setOmniboxOpen(false);
+          return;
+        }
+        if (sampleGuideOpen) {
+          event.preventDefault();
+          setSampleGuideOpen(false);
+          return;
+        }
+        if (state.inspectorOpen) {
+          event.preventDefault();
+          actions.closeInspector();
+          return;
+        }
+        if (state.leftDrawerTab) {
+          event.preventDefault();
+          actions.closeLeftDrawer();
+          return;
+        }
+        if (state.legendOpen) {
+          event.preventDefault();
+          actions.toggleLegend();
+          return;
+        }
+        if (state.focusDepth > 0) {
+          event.preventDefault();
+          actions.setFocusDepth(0);
+          return;
+        }
+        return;
+      }
+
+      if (inEditable || state.omniboxOpen) {
+        return;
+      }
+
+      if (event.altKey && event.key === 'ArrowLeft') {
+        event.preventDefault();
+        actions.navigateBack();
+        return;
+      }
+      if (event.altKey && event.key === 'ArrowRight') {
+        event.preventDefault();
+        actions.navigateForward();
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+
+      const key = event.key.toLowerCase();
+      if (event.key === '/') {
+        event.preventDefault();
+        actions.setOmniboxOpen(true);
+      } else if (event.key === '[') {
+        event.preventDefault();
+        actions.navigateBack();
+      } else if (event.key === ']') {
+        event.preventDefault();
+        actions.navigateForward();
+      } else if (key === 'f') {
+        event.preventDefault();
+        canvasRef.current?.fitView();
+      } else if (key === 'r') {
+        event.preventDefault();
+        canvasRef.current?.resetView();
+      } else if (key === 'l') {
+        event.preventDefault();
+        actions.toggleLegend();
+      } else if (key === 'e' && derived.selectedNode) {
+        event.preventDefault();
+        actions.openInspector('overview');
+        void actions.expandNode(derived.selectedNode);
+      } else if (key === 'p' && derived.selectedNode) {
+        event.preventDefault();
+        actions.openInspector('path');
+      } else if (key === 's' && derived.selectedNode) {
+        event.preventDefault();
+        actions.openInspector('signins');
+      } else if (key === 'c') {
+        event.preventDefault();
+        copyEvidence();
+      } else if (state.inspectorOpen && ['1', '2', '3', '4'].includes(event.key)) {
+        event.preventDefault();
+        const tabs = ['overview', 'relationships', 'path', 'signins'] as const;
+        actions.setInspectorTab(tabs[Number(event.key) - 1]);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    actions,
+    copyEvidence,
+    derived.selectedNode,
+    sampleGuideOpen,
+    state.focusDepth,
+    state.inspectorOpen,
+    state.leftDrawerTab,
+    state.legendOpen,
+    state.omniboxOpen,
+  ]);
+
   const graphLimitOverlay = useMemo(
     () =>
       derived.graphLimitResult.hiddenNodeCount > 0 ? (
@@ -63,157 +309,226 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   );
 
   return (
-    <div className="app-shell" ref={shellRef}>
+    <div className="app-shell canvas-first-shell" ref={shellRef}>
       <Toolbar
         accountName={accountName}
-        depth={state.depth}
-        focusDepth={state.focusDepth}
+        activeFilterCount={derived.activeFilterCount}
+        breadcrumbs={derived.breadcrumbs}
+        breadcrumbStartIndex={derived.breadcrumbStartIndex}
+        canGoBack={derived.canGoBack}
+        canGoForward={derived.canGoForward}
+        hygieneCriticalCount={derived.hygieneCounts.critical}
+        hygieneWarningCount={derived.hygieneCounts.warning}
+        inspectorOpen={state.inspectorOpen}
         isSampleTenant={isSampleTenant}
+        leftDrawerTab={state.leftDrawerTab}
         loading={Boolean(state.loading || state.busyNodeId)}
         searchTerm={state.searchTerm}
-        onDepthChange={actions.setDepth}
-        onFitGraph={() => canvasRef.current?.fitView()}
-        onFocusDepthChange={actions.setFocusDepth}
-        onResetGraph={resetGraph}
-        onResetView={() => canvasRef.current?.resetView()}
-        onOpenGuide={isSampleTenant ? () => setSampleGuideDismissed(false) : undefined}
-        onSearch={actions.runSearch}
-        onSearchTermChange={actions.setSearchTerm}
+        viewMode={state.viewMode}
+        onJumpHistory={actions.jumpHistory}
+        onNavigateBack={actions.navigateBack}
+        onNavigateForward={actions.navigateForward}
+        onOpenGuide={isSampleTenant ? () => setSampleGuideOpen(true) : undefined}
+        onOpenOmnibox={() => actions.setOmniboxOpen(true)}
+        onSetViewMode={actions.setViewMode}
         onSignOut={onSignOut}
+        onToggleInspector={() =>
+          state.inspectorOpen ? actions.closeInspector() : actions.openInspector()
+        }
+        onToggleLeftDrawer={actions.toggleLeftDrawer}
       />
-      <nav className="mobile-workspace-nav" aria-label="Workspace sections">
-        <button type="button" onClick={() => scrollToWorkspaceTarget('[data-guide="graph-canvas"]')}>
-          <Network size={15} />
-          Graph
-        </button>
-        <button type="button" onClick={() => scrollToWorkspaceTarget('[data-guide="results"]')}>
-          <Search size={15} />
-          Results
-        </button>
-        <button type="button" onClick={() => scrollToWorkspaceTarget('[data-guide="object-types"]')}>
-          <Filter size={15} />
-          Types
-        </button>
-        <button
-          type="button"
-          onClick={() => scrollToWorkspaceTarget('[data-guide="signins"]', '[data-guide="details"]')}
-        >
-          <ShieldCheck size={15} />
-          Access
-        </button>
-      </nav>
-      <div className="workspace">
-        <Sidebar
-          adminImpact={derived.adminImpact}
-          busyNodeId={state.busyNodeId}
+
+      <main className="graph-stage canvas-first-stage">
+        <div className="graph-viewport">
+          <div className="graph-selection-wave" aria-hidden="true">
+            <span />
+          </div>
+          {state.permissionError && (
+            <div className="state-banner permission-state" role="status">
+              Missing permission or Intune access: {state.permissionError}
+            </div>
+          )}
+          {state.error && (
+            <div className="state-banner error-state" role="alert">
+              {state.error}
+            </div>
+          )}
+          {!state.loading && derived.visibleGraph.nodes.length === 0 && (
+            <div className="empty-state">
+              <h2>No graph data</h2>
+              <p>Press ⌘K to search for an Intune object or reset active filters.</p>
+              {derived.activeFilterCount > 0 && (
+                <button type="button" className="secondary-action compact-action" onClick={actions.resetFilters}>
+                  Reset Filters
+                </button>
+              )}
+            </div>
+          )}
+          <TenantGraphCanvas
+            ref={canvasRef}
+            activePathNodeIds={activePathNodeIds}
+            centralNodeId={state.centralNodeId}
+            data-guide="graph-canvas"
+            expandedFromNodeId={state.lastExpandedNodeId}
+            focusedZoneId={state.focusedZoneId}
+            graph={derived.visibleGraph}
+            layoutMode={effectiveLayoutMode}
+            selectedEdgeId={state.selectedEdgeId}
+            selectedNodeId={state.selectedNodeId}
+            tilt25D={tilt25D}
+            onLayoutModeChange={actions.setLayoutMode}
+            onOpenInspector={() => actions.openInspector()}
+            onSelectCluster={actions.selectCluster}
+            onSelectEdge={actions.selectEdge}
+            onSelectNode={(nodeId) => actions.selectNode(nodeId, { openInspector: true })}
+            onTilt25DChange={setTilt25D}
+          />
+          <GraphOverlays
+            activeFilterCount={derived.activeFilterCount}
+            canCenterSelected={Boolean(state.selectedNodeId && state.selectedNodeId !== state.centralNodeId)}
+            edgeCount={derived.visibleGraph.edges.length}
+            hygieneCriticalCount={derived.hygieneCounts.critical}
+            hygieneWarningCount={derived.hygieneCounts.warning}
+            leftStackTop={graphLimitOverlay}
+            legendOpen={state.legendOpen}
+            loading={Boolean(state.loading || state.busyNodeId)}
+            nodeCount={derived.visibleGraph.nodes.length}
+            tilt25D={tilt25D}
+            totalNodeCount={derived.graphLimitResult.totalNodeCount}
+            onCenterSelected={() => state.selectedNodeId && actions.centerOnNode(state.selectedNodeId)}
+            onFitGraph={() => canvasRef.current?.fitView()}
+            onOpenHygiene={() => actions.toggleLeftDrawer('hygiene')}
+            onResetFilters={actions.resetFilters}
+            onResetGraph={resetGraph}
+            onResetView={() => canvasRef.current?.resetView()}
+            onToggleLegend={actions.toggleLegend}
+            onToggleTilt25D={() => setTilt25D((current) => !current)}
+          />
+          {isSampleTenant && (
+            <QuickStartBar
+              visible={!quickStartDismissed && !state.loading && !state.inspectorOpen && !state.leftDrawerTab}
+              onDismiss={() => setQuickStartDismissed(true)}
+              onRunScenario={runQuickStartScenario}
+            />
+          )}
+          {state.loading && (
+            <div className="loading-state" role="status">
+              {state.loading}
+            </div>
+          )}
+        </div>
+
+        <LeftDrawer
+          activeLens={state.activeLens}
+          activeTab={state.leftDrawerTab}
           clusterSummaries={derived.readableClusterSummaries}
-          edgeCount={derived.visibleGraph.edges.length}
-          expansion={derived.selectedExpansion}
-          graphHiddenNodeCount={derived.graphLimitResult.hiddenNodeCount}
-          graphNodeCount={derived.visibleGraph.nodes.length}
-          graphObjectLimit={state.graphObjectLimit}
-          graphTotalNodeCount={derived.graphLimitResult.totalNodeCount}
-          impactMetrics={derived.selectedImpact}
-          investigationSummary={derived.investigationSummary}
-          path={derived.readablePath}
-          pathCandidates={derived.readablePathTargetCandidates}
+          depth={state.depth}
+          focusDepth={state.focusDepth}
           permissionError={state.permissionError}
           relationshipFilter={state.relationshipFilter}
-          resultLimit={state.resultLimit}
-          resultTotalCount={derived.searchResults.length}
-          results={derived.searchResults}
-          searching={state.searching}
-          searchTerm={state.searchTerm}
-          selectedNode={derived.selectedNode}
-          selectedPathTargetId={derived.resolvedPathTargetId}
-          selectedReadableSummary={derived.selectedReadableSummary}
+          tenantHygiene={derived.tenantHygiene}
           typeFilter={state.typeFilter}
           warnings={state.warnings}
-          onExpandSelected={() => derived.selectedNode && void actions.expandNode(derived.selectedNode)}
-          onLoadMoreGraphObjects={actions.showMoreGraphObjects}
-          onLoadMoreResults={actions.showMoreResults}
-          onPathTargetChange={actions.setPathTarget}
-          onSelectNode={actions.selectNode}
+          onApplyLens={actions.applyQuickLens}
+          onClose={actions.closeLeftDrawer}
+          onCopyTenantEvidence={copyTenantEvidence}
+          onCopyTenantEvidenceJson={copyTenantEvidenceJson}
+          onResetFilters={actions.resetFilters}
+          onSelectCluster={actions.selectCluster}
+          onSelectFindingNode={(nodeId) => actions.selectNode(nodeId, { openInspector: true, tab: 'overview' })}
+          onSetDepth={actions.setDepth}
+          onSetFocusDepth={actions.setFocusDepth}
+          onSwitchTab={(tab) => {
+            if (state.leftDrawerTab !== tab) {
+              actions.toggleLeftDrawer(tab);
+            }
+          }}
           onToggleRelationship={actions.toggleRelationship}
           onToggleType={actions.toggleType}
         />
-        <main className={`graph-stage ${state.inspectorOpen ? 'has-inspector' : ''}`}>
-          <div className="graph-viewport">
-            <div className="graph-selection-wave" aria-hidden="true">
-              <span />
-            </div>
-            {state.permissionError && (
-              <div className="state-banner permission-state">
-                Missing permission or Intune access: {state.permissionError}
-              </div>
-            )}
-            {state.error && <div className="state-banner error-state">{state.error}</div>}
-            {!state.loading && derived.visibleGraph.nodes.length === 0 && (
-              <div className="empty-state">
-                <h2>No graph data</h2>
-                <p>Search for an Intune object or adjust filters.</p>
-              </div>
-            )}
-            <TenantGraphCanvas
-              ref={canvasRef}
-              activePathNodeIds={activePathNodeIds}
-              centralNodeId={state.centralNodeId}
-              data-guide="graph-canvas"
-              expandedFromNodeId={state.lastExpandedNodeId}
-              focusedZoneId={state.focusedZoneId}
-              graph={derived.visibleGraph}
-              layoutMode={state.layoutMode}
-              selectedEdgeId={state.selectedEdgeId}
-              selectedNodeId={state.selectedNodeId}
-              tilt25D={tilt25D}
-              onResolvedLayoutModeChange={setResolvedLayoutMode}
-              onSelectCluster={actions.selectCluster}
-              onSelectEdge={actions.selectEdge}
-              onSelectNode={actions.selectNode}
-            />
-            <GraphOverlays
-              canCenterSelected={Boolean(state.selectedNodeId && state.selectedNodeId !== state.centralNodeId)}
-              layoutMode={state.layoutMode}
-              leftStackTop={graphLimitOverlay}
-              resolvedLayoutMode={resolvedLayoutMode}
-              tilt25D={tilt25D}
-              onCenterSelected={() => state.selectedNodeId && actions.centerOnNode(state.selectedNodeId)}
-              onLayoutModeChange={actions.setLayoutMode}
-              onToggleTilt25D={() => setTilt25D((current) => !current)}
-            />
-            {state.loading && <div className="loading-state">{state.loading}</div>}
+
+        {state.inspectorOpen && (
+          <InspectorDrawer
+            activeTab={state.inspectorTab}
+            adminImpact={derived.adminImpact}
+            busy={derived.selectedNode?.id === state.busyNodeId}
+            client={client}
+            depth={state.depth}
+            edge={derived.selectedEdge}
+            expansion={derived.selectedExpansion}
+            graph={derived.visibleGraph}
+            impactMetrics={derived.selectedImpact}
+            path={derived.readablePath}
+            pathCandidates={derived.readablePathTargetCandidates}
+            pathSourceNode={derived.pathSourceNode}
+            readableSummary={derived.selectedReadableSummary}
+            selectedNode={derived.selectedNode}
+            selectedPathTargetId={derived.resolvedPathTargetId}
+            onClearPath={actions.clearPath}
+            onClose={actions.closeInspector}
+            onCopyEvidence={copyEvidence}
+            onCopyEvidenceJson={copyEvidenceJson}
+            onCopyText={(value, label) => void copyToClipboard(value, label)}
+            onExpand={() => derived.selectedNode && void actions.expandNode(derived.selectedNode)}
+            onFocusPathStep={actions.focusPathStep}
+            onPathTargetChange={actions.setPathTarget}
+            onProjectSignInEvent={actions.projectSignInEvent}
+            onSelectNode={(nodeId) => actions.selectNode(nodeId, { openInspector: true })}
+            onSetDepth={actions.setDepth}
+            onTabChange={actions.setInspectorTab}
+          />
+        )}
+      </main>
+
+      <CommandOmnibox
+        allNodes={state.graph.nodes}
+        depth={state.depth}
+        focusDepth={state.focusDepth}
+        open={state.omniboxOpen}
+        relationshipFilter={state.relationshipFilter}
+        results={derived.searchResults}
+        searchTerm={state.searchTerm}
+        searching={state.searching}
+        selectedNode={derived.selectedNode}
+        typeFilter={state.typeFilter}
+        viewMode={state.viewMode}
+        onApplyLens={actions.applyQuickLens}
+        onClose={() => actions.setOmniboxOpen(false)}
+        onCopyEvidence={copyEvidence}
+        onFitGraph={() => canvasRef.current?.fitView()}
+        onOpenSignIns={() => actions.openInspector('signins')}
+        onPinPath={actions.pinPath}
+        onResetFilters={actions.resetFilters}
+        onResetGraph={resetGraph}
+        onResetView={() => canvasRef.current?.resetView()}
+        onRunSearch={actions.runSearch}
+        onSearchTermChange={actions.setSearchTerm}
+        onSelectNode={actions.selectNode}
+        onSetDepth={actions.setDepth}
+        onSetFocusDepth={actions.setFocusDepth}
+        onSetViewMode={actions.setViewMode}
+        onToggleRelationship={actions.toggleRelationship}
+        onToggleZoneTypes={actions.toggleZoneTypes}
+      />
+
+      {isSampleTenant && <SampleTenantGuide open={sampleGuideOpen} onClose={() => setSampleGuideOpen(false)} />}
+
+      <div className="toast-region" role="status" aria-live="polite" aria-atomic="true">
+        {toast && (
+          <div key={toast.id} className={`shell-toast tone-${toast.tone}`}>
+            {toast.tone === 'success' ? <Check size={15} aria-hidden="true" /> : <Info size={15} aria-hidden="true" />}
+            <span>{toast.text}</span>
           </div>
-          {state.inspectorOpen && (
-            <RelationshipInspector
-              client={client}
-              edge={derived.selectedEdge}
-              graph={derived.visibleGraph}
-              selectedNode={derived.selectedNode}
-              onClose={actions.closeInspector}
-              onProjectSignInEvent={actions.projectSignInEvent}
-              onSelectNode={actions.selectNode}
-            />
-          )}
-        </main>
+        )}
       </div>
-      {isSampleTenant && <SampleTenantGuide open={guideOpen} onClose={() => setSampleGuideDismissed(true)} />}
     </div>
   );
 }
 
-function scrollToWorkspaceTarget(selector: string, fallbackSelector?: string): void {
-  const target =
-    document.querySelector<HTMLElement>(selector) ??
-    (fallbackSelector ? document.querySelector<HTMLElement>(fallbackSelector) : null);
-
+function isEditableElement(target: HTMLElement | null): boolean {
   if (!target) {
-    return;
+    return false;
   }
-
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  target.scrollIntoView({
-    behavior: reduceMotion ? 'auto' : 'smooth',
-    block: 'start',
-    inline: 'nearest',
-  });
+  const tag = target.tagName.toLowerCase();
+  return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable;
 }

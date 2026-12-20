@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 import { GraphError, type GraphClient } from '../../graph/client';
 import { loadSignInLogs, signInLogSubject } from '../../graph/signInLogs';
 import type {
@@ -8,6 +8,7 @@ import type {
   SignInResultFilter,
 } from '../../models/signInLog';
 import type { TenantNode } from '../../models/tenantGraph';
+import { metadataText, nodeApiId } from '../../utils/graphUtils';
 
 const defaultRangeDays = 7;
 const pageSize = 25;
@@ -19,7 +20,7 @@ type SignInSummary = {
   total: number;
 };
 
-type SignInInvestigationState = {
+export type SignInInvestigationState = {
   caFilter: ConditionalAccessFilter;
   error?: string;
   events: SignInEvent[];
@@ -32,27 +33,91 @@ type SignInInvestigationState = {
   selectedEventId?: string;
 };
 
-type SignInInvestigationAction =
+export type SignInInvestigationAction =
   | { type: 'loadFailed'; error: string }
   | { type: 'loadStarted' }
   | { type: 'loadSucceeded'; mode: 'append' | 'replace'; result: SignInQueryResult }
   | { type: 'reset' }
+  | { type: 'restore'; state: SignInInvestigationState }
   | { type: 'selectEvent'; eventId: string }
   | { type: 'setCaFilter'; caFilter: ConditionalAccessFilter }
   | { type: 'setIncludePolicyDetails'; includePolicyDetails: boolean }
   | { type: 'setRangeDays'; rangeDays: number }
   | { type: 'setResultFilter'; resultFilter: SignInResultFilter };
 
-export function useSignInInvestigation(client: GraphClient, node: TenantNode | undefined) {
+export function signInSubjectKey(node: TenantNode | undefined): string | undefined {
+  const subject = signInLogSubject(node);
+  if (!subject) {
+    return undefined;
+  }
+
+  if (subject.type === 'user') {
+    const id = nodeApiId(subject).trim().toLowerCase();
+    const upn = (metadataText(subject, 'upn') ?? subject.subtitle ?? '').trim().toLowerCase();
+    return `user:${id || upn || subject.id.toLowerCase()}`;
+  }
+
+  if (subject.type === 'signInEvent') {
+    const userId = metadataText(subject, 'userId')?.trim().toLowerCase();
+    const upn = metadataText(subject, 'userPrincipalName')?.trim().toLowerCase();
+    if (userId || upn) {
+      return `user:${userId || upn}`;
+    }
+    return `signInEvent:${subject.id.toLowerCase()}`;
+  }
+
+  return `${subject.type}:${subject.id.toLowerCase()}`;
+}
+
+export function useSignInInvestigation(
+  client: GraphClient,
+  node: TenantNode | undefined,
+  options?: { autoLoad?: boolean },
+) {
+  const autoLoad = options?.autoLoad ?? true;
   const [state, dispatch] = useReducer(signInInvestigationReducer, undefined, initialSignInInvestigationState);
   const subject = signInLogSubject(node);
+  const subjectKey = signInSubjectKey(node);
   const supported = Boolean(subject);
+  const cacheRef = useRef<Map<string, SignInInvestigationState>>(new Map());
+  const activeSubjectKeyRef = useRef<string | undefined>(subjectKey);
+  const latestStateRef = useRef(state);
+  const filterReloadArmedRef = useRef(false);
   const selectedEvent = state.events.find((event) => event.id === state.selectedEventId) ?? state.events[0];
   const summary = useMemo(() => summarizeSignIns(state.events), [state.events]);
 
   useEffect(() => {
-    dispatch({ type: 'reset' });
-  }, [node?.id]);
+    latestStateRef.current = state;
+    if (subjectKey) {
+      cacheRef.current.set(subjectKey, state);
+    }
+  }, [state, subjectKey]);
+
+  useEffect(() => {
+    if (activeSubjectKeyRef.current === subjectKey) {
+      // Same underlying subject (e.g., user -> projected signInEvent for that user): preserve events!
+      if (node?.type === 'signInEvent') {
+        const projectedEventId = nodeApiId(node);
+        if (latestStateRef.current.events.some((event) => event.id === projectedEventId)) {
+          dispatch({ type: 'selectEvent', eventId: projectedEventId });
+        }
+      }
+      return;
+    }
+
+    if (activeSubjectKeyRef.current) {
+      cacheRef.current.set(activeSubjectKeyRef.current, latestStateRef.current);
+    }
+    activeSubjectKeyRef.current = subjectKey;
+    filterReloadArmedRef.current = false;
+
+    const cached = subjectKey ? cacheRef.current.get(subjectKey) : undefined;
+    if (cached) {
+      dispatch({ type: 'restore', state: cached });
+    } else {
+      dispatch({ type: 'reset' });
+    }
+  }, [node, subjectKey]);
 
   const load = useCallback(
     async (mode: 'append' | 'replace') => {
@@ -91,8 +156,30 @@ export function useSignInInvestigation(client: GraphClient, node: TenantNode | u
     ],
   );
 
+  // Auto-load once per subject when mounted in active Sign-ins view
+  useEffect(() => {
+    if (!autoLoad || !subject || state.hasLoaded || state.loading || state.error) {
+      return;
+    }
+    void load('replace');
+  }, [autoLoad, load, state.error, state.hasLoaded, state.loading, subject]);
+
+  // Auto-reload when filters change after initial load
+  useEffect(() => {
+    if (!filterReloadArmedRef.current) {
+      if (state.hasLoaded) {
+        filterReloadArmedRef.current = true;
+      }
+      return;
+    }
+    if (subject && state.hasLoaded && !state.loading) {
+      void load('replace');
+    }
+    // Intentionally triggers only on filter value changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.caFilter, state.includePolicyDetails, state.rangeDays, state.resultFilter]);
+
   const resetAndLoad = useCallback(() => {
-    dispatch({ type: 'reset' });
     void load('replace');
   }, [load]);
 
@@ -114,19 +201,19 @@ export function useSignInInvestigation(client: GraphClient, node: TenantNode | u
   };
 }
 
-function initialSignInInvestigationState(): SignInInvestigationState {
+export function initialSignInInvestigationState(): SignInInvestigationState {
   return {
     caFilter: 'all',
     events: [],
     hasLoaded: false,
-    includePolicyDetails: false,
+    includePolicyDetails: true,
     loading: false,
     rangeDays: defaultRangeDays,
     resultFilter: 'all',
   };
 }
 
-function signInInvestigationReducer(
+export function signInInvestigationReducer(
   state: SignInInvestigationState,
   action: SignInInvestigationAction,
 ): SignInInvestigationState {
@@ -145,7 +232,9 @@ function signInInvestigationReducer(
         selectedEventId:
           action.mode === 'append'
             ? state.selectedEventId ?? action.result.events[0]?.id
-            : action.result.events[0]?.id,
+            : action.result.events.some((event) => event.id === state.selectedEventId)
+              ? state.selectedEventId
+              : action.result.events[0]?.id,
       };
     case 'reset':
       return {
@@ -156,6 +245,8 @@ function signInInvestigationReducer(
         nextLink: undefined,
         selectedEventId: undefined,
       };
+    case 'restore':
+      return { ...action.state, loading: false };
     case 'selectEvent':
       return { ...state, selectedEventId: action.eventId };
     case 'setCaFilter':

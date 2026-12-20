@@ -21,7 +21,7 @@ export default defineConfig({
               name: 'graph-vendor',
               maxSize: 480_000,
               priority: 30,
-              test: /node_modules[\\/](?:three|vanta)[\\/]/,
+              test: /node_modules[\\/]three[\\/]/,
             },
             {
               name: 'ui-vendor',

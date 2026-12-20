@@ -4,30 +4,43 @@ import {
   Crosshair,
   FileCheck2,
   Filter,
-  GitBranch,
+  Info,
   Layers,
+  Maximize2,
   Monitor,
   Network,
-  Orbit,
+  RefreshCw,
+  RotateCcw,
   ShieldAlert,
   ShieldCheck,
   Smartphone,
   Tag,
   Users,
+  X,
 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TenantNodeType } from '../../models/tenantGraph';
 import { graphZoneDefinitions, nodeColors, tenantTypePresentation } from '../../utils/typePresentation';
-import type { GraphLayoutMode, ResolvedGraphLayoutMode } from './graphLayout';
 
 type GraphOverlaysProps = {
+  activeFilterCount: number;
   canCenterSelected?: boolean;
-  layoutMode?: GraphLayoutMode;
+  edgeCount: number;
+  hygieneCriticalCount: number;
+  hygieneWarningCount: number;
   leftStackTop?: ReactNode;
-  resolvedLayoutMode?: ResolvedGraphLayoutMode;
+  legendOpen: boolean;
+  loading: boolean;
+  nodeCount: number;
   tilt25D?: boolean;
+  totalNodeCount: number;
   onCenterSelected?: () => void;
-  onLayoutModeChange?: (mode: GraphLayoutMode) => void;
+  onFitGraph: () => void;
+  onOpenHygiene: () => void;
+  onResetFilters: () => void;
+  onResetGraph: () => void;
+  onResetView: () => void;
+  onToggleLegend: () => void;
   onToggleTilt25D?: () => void;
 };
 
@@ -39,7 +52,7 @@ const legendItems = [
   legendItem('app', AppWindow),
   legendItem('cloudApp', Cloud),
   { label: graphZoneDefinitions.policies.label, color: graphZoneDefinitions.policies.color, icon: FileCheck2 },
-  legendItem('conditionalAccessPolicy', ShieldAlert, 'CA Policy'),
+  legendItem('conditionalAccessPolicy', ShieldAlert, 'CA Policies'),
   legendItem('assignmentFilter', Filter, 'Filters'),
   legendItem('scopeTag', Tag),
   legendItem('group', Network),
@@ -61,75 +74,125 @@ function legendItem(type: TenantNodeType, icon: typeof Users, label = tenantType
 }
 
 export function GraphOverlays({
+  activeFilterCount,
   canCenterSelected = false,
-  layoutMode = 'auto',
+  edgeCount,
+  hygieneCriticalCount,
+  hygieneWarningCount,
   leftStackTop,
-  resolvedLayoutMode = 'hopRing',
+  legendOpen,
+  loading,
+  nodeCount,
   tilt25D = false,
+  totalNodeCount,
   onCenterSelected,
-  onLayoutModeChange,
+  onFitGraph,
+  onOpenHygiene,
+  onResetFilters,
+  onResetGraph,
+  onResetView,
+  onToggleLegend,
   onToggleTilt25D,
 }: GraphOverlaysProps) {
+  const alertTotal = hygieneCriticalCount + hygieneWarningCount;
+
   return (
     <>
-      {onLayoutModeChange && (
-        <div className="graph-layout-controls" role="toolbar" aria-label="Graph layout and projection controls">
+      <div className="graph-hud-top-left" aria-label="Graph overview status">
+        <div className="hud-stat-pill">
+          <strong>{nodeCount}</strong>
+          <span>{totalNodeCount > nodeCount ? `/ ${totalNodeCount} objects` : 'objects'}</span>
+          <span className="hud-dot" aria-hidden="true">·</span>
+          <strong>{edgeCount}</strong>
+          <span>links</span>
+        </div>
+
+        {alertTotal > 0 && (
           <button
             type="button"
-            aria-pressed={layoutMode === 'auto'}
-            className={layoutMode === 'auto' ? 'active' : undefined}
-            title={`Auto layout (active: ${resolvedLayoutMode === 'causalFlow' ? 'Causal Flow' : 'Hop Rings'})`}
-            onClick={() => onLayoutModeChange('auto')}
+            className={`hud-hygiene-pill ${hygieneCriticalCount > 0 ? 'critical' : 'warning'}`}
+            onClick={onOpenHygiene}
           >
-            Auto
+            <ShieldAlert size={14} aria-hidden="true" />
+            <span>
+              {hygieneCriticalCount > 0
+                ? `${hygieneCriticalCount} critical · ${hygieneWarningCount} warn`
+                : `${hygieneWarningCount} review signal${hygieneWarningCount === 1 ? '' : 's'}`}
+            </span>
+          </button>
+        )}
+
+        {activeFilterCount > 0 && (
+          <button
+            type="button"
+            className="hud-filter-reset-pill"
+            onClick={onResetFilters}
+            aria-label="Clear active graph filters"
+          >
+            <span>{activeFilterCount} filter{activeFilterCount === 1 ? '' : 's'} active</span>
+            <X size={13} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      <div className="graph-left-stack">
+        {leftStackTop}
+        {legendOpen && <GraphLegend />}
+        <div className="graph-mini-controls" role="toolbar" aria-label="Canvas camera controls">
+          <button type="button" title="Fit graph" aria-label="Fit graph" onClick={onFitGraph}>
+            <Maximize2 size={15} aria-hidden="true" />
+            <span className="mini-control-label">Fit</span>
+          </button>
+          <button type="button" title="Reset view" aria-label="Reset view" onClick={onResetView}>
+            <RotateCcw size={15} aria-hidden="true" />
+            <span className="mini-control-label">Reset View</span>
           </button>
           <button
             type="button"
-            aria-pressed={layoutMode === 'hopRing'}
-            className={layoutMode === 'hopRing' ? 'active' : undefined}
-            title="Hop-ring topology layout"
-            onClick={() => onLayoutModeChange('hopRing')}
+            title="Reset to signed-in user"
+            aria-label="Reset graph to signed-in user"
+            onClick={onResetGraph}
+            disabled={loading}
           >
-            <Orbit size={13} />
-            Hop Rings
-          </button>
-          <button
-            type="button"
-            aria-pressed={layoutMode === 'causalFlow'}
-            className={layoutMode === 'causalFlow' ? 'active' : undefined}
-            title="Left-to-right causal flow layout"
-            onClick={() => onLayoutModeChange('causalFlow')}
-          >
-            <GitBranch size={13} />
-            Causal Flow
+            <RefreshCw size={15} aria-hidden="true" />
+            <span className="mini-control-label">Reset Graph</span>
           </button>
           {onToggleTilt25D && (
             <button
               type="button"
+              className={tilt25D ? 'active' : ''}
               aria-pressed={tilt25D}
-              className={tilt25D ? 'active' : undefined}
+              aria-label="Toggle 2D or 2.5D projection"
               title="Toggle 2D top-down or 2.5D angled orthographic projection"
               onClick={onToggleTilt25D}
             >
-              <Layers size={13} />
-              {tilt25D ? '2.5D' : '2D'}
+              <Layers size={15} aria-hidden="true" />
+              <span className="mini-control-label">{tilt25D ? '2.5D' : '2D'}</span>
             </button>
           )}
           {canCenterSelected && onCenterSelected && (
             <button
               type="button"
+              aria-label="Anchor hop rings on selected object"
               title="Re-center hop rings on the selected object"
               onClick={onCenterSelected}
             >
-              <Crosshair size={13} />
-              Anchor
+              <Crosshair size={15} aria-hidden="true" />
+              <span className="mini-control-label">Anchor</span>
             </button>
           )}
+          <button
+            type="button"
+            className={legendOpen ? 'active' : ''}
+            aria-expanded={legendOpen}
+            aria-label="Toggle graph legend"
+            title="Toggle legend (L)"
+            onClick={onToggleLegend}
+          >
+            <Info size={15} aria-hidden="true" />
+            <span className="mini-control-label">Legend</span>
+          </button>
         </div>
-      )}
-      <div className="graph-left-stack">
-        {leftStackTop}
-        <GraphLegend />
       </div>
     </>
   );
@@ -141,7 +204,7 @@ function GraphLegend() {
       <div className="graph-legend">
         {legendItems.map(({ label, color, icon: Icon }) => (
           <span key={label}>
-            <Icon size={14} style={{ color }} />
+            <Icon size={14} style={{ color }} aria-hidden="true" />
             {label}
           </span>
         ))}

@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { signInErrorMessage } from '../../auth/signInErrors';
 import { accessRequirementItems, tenantGraphGitHubUrl } from './accessResources';
+import { VantaNetBackground } from './VantaNetBackground';
 
 describe('signInErrorMessage', () => {
   it('shows a retry-safe message when the popup is canceled', () => {
@@ -27,5 +30,16 @@ describe('landing access resources', () => {
         expect.stringContaining('Policy.Read.ConditionalAccess'),
       ]),
     );
+  });
+});
+
+describe('CSS ambient sign-in backdrop', () => {
+  it('renders lightweight CSS topology grid and glow without WebGL canvas', () => {
+    const html = renderToStaticMarkup(createElement(VantaNetBackground));
+
+    expect(html).toContain('css-ambient-topology');
+    expect(html).toContain('ambient-grid-layer');
+    expect(html).toContain('ambient-topology-svg');
+    expect(html).not.toContain('<canvas');
   });
 });
