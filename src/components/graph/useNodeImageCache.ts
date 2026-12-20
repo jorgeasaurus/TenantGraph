@@ -8,10 +8,26 @@ type NodeImageCacheEntry = {
   src: string;
 };
 
+const flushDebounceMs = 90;
+
 export function useNodeImageCache(nodes: TenantNode[]) {
   const cacheRef = useLazyRef(() => new Map<string, NodeImageCacheEntry>());
   const mountedRef = useRef(true);
+  const flushTimerRef = useRef<number | undefined>(undefined);
   const [version, setVersion] = useState(0);
+
+  const scheduleFlush = useCallback(() => {
+    if (!mountedRef.current || flushTimerRef.current !== undefined) {
+      return;
+    }
+
+    flushTimerRef.current = window.setTimeout(() => {
+      flushTimerRef.current = undefined;
+      if (mountedRef.current) {
+        setVersion((current) => current + 1);
+      }
+    }, flushDebounceMs);
+  }, []);
 
   useEffect(() => {
     const cache = cacheRef.current;
@@ -19,6 +35,10 @@ export function useNodeImageCache(nodes: TenantNode[]) {
 
     return () => {
       mountedRef.current = false;
+      if (flushTimerRef.current !== undefined) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = undefined;
+      }
       cache.clear();
     };
   }, [cacheRef]);
@@ -39,19 +59,15 @@ export function useNodeImageCache(nodes: TenantNode[]) {
       cacheRef.current.set(node.id, { src, loading: true });
       image.onload = () => {
         cacheRef.current.set(node.id, { src, image });
-        if (mountedRef.current) {
-          setVersion((current) => current + 1);
-        }
+        scheduleFlush();
       };
       image.onerror = () => {
         cacheRef.current.delete(node.id);
-        if (mountedRef.current) {
-          setVersion((current) => current + 1);
-        }
+        scheduleFlush();
       };
       image.src = src;
     }
-  }, [cacheRef, nodes]);
+  }, [cacheRef, nodes, scheduleFlush]);
 
   const getImage = useCallback((nodeId: string) => cacheRef.current.get(nodeId)?.image, [cacheRef]);
 

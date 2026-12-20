@@ -3,7 +3,7 @@ import type { TenantNode } from '../../models/tenantGraph';
 import { graphText, metadataText, nodeColors } from '../../utils/graphUtils';
 import { policyNodeTypes } from '../../utils/typePresentation';
 
-type IconKind =
+export type IconKind =
   | 'androidDevice'
   | 'app'
   | 'assignment'
@@ -20,6 +20,25 @@ type IconKind =
   | 'location'
   | 'user'
   | 'windowsDevice';
+
+export const iconKindOrder: readonly IconKind[] = [
+  'androidDevice',
+  'app',
+  'assignment',
+  'cloudApp',
+  'device',
+  'filter',
+  'group',
+  'iosDevice',
+  'macDevice',
+  'policy',
+  'role',
+  'scopeTag',
+  'signIn',
+  'location',
+  'user',
+  'windowsDevice',
+];
 
 const policyTypeSet = new Set<TenantNode['type']>(policyNodeTypes);
 const iconCanvasCache = new Map<string, HTMLCanvasElement>();
@@ -114,7 +133,7 @@ export function iconColor(node: TenantNode): string {
   }
 }
 
-function nodeIconKind(node: TenantNode): IconKind {
+export function nodeIconKind(node: TenantNode): IconKind {
   if (node.type === 'device') {
     const os = [metadataText(node, 'os'), graphText(node.raw, 'operatingSystem'), node.subtitle]
       .filter(Boolean)
@@ -166,6 +185,22 @@ function nodeIconKind(node: TenantNode): IconKind {
   }
 
   return 'policy';
+}
+
+export function drawNodeGlyph(context: CanvasRenderingContext2D, kind: IconKind): void {
+  drawGlyph(context, kind);
+}
+
+export function drawNodeMediaCell(
+  context: CanvasRenderingContext2D,
+  kind: IconKind,
+  image: HTMLImageElement,
+): void {
+  if (kind === 'app') {
+    drawAppIconImage(context, image);
+  } else {
+    drawUserPhotoImage(context, image);
+  }
 }
 
 function drawGlyph(context: CanvasRenderingContext2D, kind: IconKind): void {

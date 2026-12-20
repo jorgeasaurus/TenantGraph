@@ -47,6 +47,7 @@ interface TenantGraphDebugLabelBox {
 
 interface TenantGraphDebugTelemetry {
   readonly cameraDistance: number;
+  readonly cameraZoom?: number;
   readonly canvasHeight: number;
   readonly canvasWidth: number;
   readonly edgeCount: number;
@@ -54,9 +55,14 @@ interface TenantGraphDebugTelemetry {
   readonly frameCount: number;
   readonly geometries: number;
   readonly labelBoxes: readonly TenantGraphDebugLabelBox[];
+  readonly labelOverlapCount?: number;
+  readonly layoutMode?: 'hopRing' | 'causalFlow';
   readonly lines: number;
+  readonly maxExistingDisplacement?: number;
+  readonly medianExistingDisplacement?: number;
   readonly nodeCount: number;
   readonly points: number;
+  readonly rebuildCount?: number;
   readonly renderCalls: number;
   readonly renderer: {
     readonly info: {
@@ -74,6 +80,7 @@ interface TenantGraphDebugTelemetry {
     };
   };
   readonly textures: number;
+  readonly tilt25D?: boolean;
   readonly totalLabelCount: number;
   readonly triangles: number;
   readonly visibleLabelCount: number;
