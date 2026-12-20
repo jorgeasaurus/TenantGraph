@@ -31,6 +31,7 @@ export default function App() {
         accountName="Sample tenant / Lumon"
         client={sampleTenantClient}
         isSampleTenant
+        walkthroughStorageKey="sample"
         onSignOut={closeDemoTenant}
       />
     );
@@ -92,6 +93,7 @@ function DevStressAppShell({ onSignOut }: { onSignOut: () => void }) {
     <AppShell
       accountName="Stress tenant / Contoso Global"
       client={stressClient}
+      disableAutoWalkthrough
       onSignOut={onSignOut}
     />
   );
@@ -132,6 +134,7 @@ function LiveAppShell() {
     <AppShell
       accountName={account?.name ?? account?.username ?? 'Signed in'}
       client={client}
+      walkthroughStorageKey={account?.homeAccountId ?? account?.username ?? 'live'}
       onSignOut={() => signOutWithMicrosoft(instance)}
     />
   );

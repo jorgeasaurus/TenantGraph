@@ -1,6 +1,6 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, X } from 'lucide-react';
-import { sampleGuideSteps, type SampleGuideStep } from './sampleGuideSteps';
+import { walkthroughStepsForMode, type SampleGuideStep } from './sampleGuideSteps';
 
 type TargetRect = {
   height: number;
@@ -10,6 +10,7 @@ type TargetRect = {
 };
 
 type SampleTenantGuideProps = {
+  isSampleTenant?: boolean;
   open: boolean;
   onClose: () => void;
   onStepChange?: (stepId: SampleGuideStep['id']) => void;
@@ -18,17 +19,23 @@ type SampleTenantGuideProps = {
 const guideFocusableSelector =
   'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantGuideProps) {
+export function SampleTenantGuide({
+  isSampleTenant = true,
+  open,
+  onClose,
+  onStepChange,
+}: SampleTenantGuideProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const [targetRect, setTargetRect] = useState<TargetRect>();
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | SVGElement | null>(null);
+  const steps = useMemo(() => walkthroughStepsForMode(isSampleTenant), [isSampleTenant]);
   const handleClose = useEffectEvent(onClose);
   const notifyStepChange = useEffectEvent((stepId: SampleGuideStep['id']) => {
     onStepChange?.(stepId);
   });
-  const step = sampleGuideSteps[stepIndex];
+  const step = steps[stepIndex];
 
   useEffect(() => {
     if (!open) {
@@ -46,8 +53,8 @@ export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantG
         ? active
         : null;
     setStepIndex(0);
-    if (sampleGuideSteps[0]) {
-      notifyStepChange(sampleGuideSteps[0].id);
+    if (steps[0]) {
+      notifyStepChange(steps[0].id);
     }
     const frame = window.requestAnimationFrame(() => {
       closeButtonRef.current?.focus();
@@ -64,7 +71,7 @@ export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantG
       window.cancelAnimationFrame(frame);
       document.removeEventListener('keydown', onKeyDown);
     };
-  }, [open]);
+  }, [open, steps]);
 
   useLayoutEffect(() => {
     if (!open || !step?.target) {
@@ -128,7 +135,7 @@ export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantG
     return null;
   }
 
-  const lastStep = stepIndex === sampleGuideSteps.length - 1;
+  const lastStep = stepIndex === steps.length - 1;
 
   const handleDialogKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Tab' || !dialogRef.current) {
@@ -158,7 +165,7 @@ export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantG
       className="sample-guide"
       role="dialog"
       aria-modal="true"
-      aria-label="Sample tenant guide"
+      aria-label={isSampleTenant ? 'Sample tenant walkthrough' : 'Workspace walkthrough'}
       onKeyDown={handleDialogKeyDown}
     >
       {targetRect && (
@@ -175,16 +182,21 @@ export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantG
       <section className="sample-guide-panel" aria-live="polite">
         <div className="sample-guide-heading">
           <span>
-            Step {stepIndex + 1} of {sampleGuideSteps.length}
+            Step {stepIndex + 1} of {steps.length}
           </span>
-          <button ref={closeButtonRef} type="button" aria-label="Close sample guide" onClick={onClose}>
+          <button
+            ref={closeButtonRef}
+            type="button"
+            aria-label={isSampleTenant ? 'Close sample guide' : 'Close walkthrough'}
+            onClick={onClose}
+          >
             <X size={15} aria-hidden="true" />
           </button>
         </div>
         <h2>{step.title}</h2>
         <p>{step.body}</p>
         <div className="sample-guide-progress" aria-hidden="true">
-          {sampleGuideSteps.map((guideStep, index) => (
+          {steps.map((guideStep, index) => (
             <span key={guideStep.id} className={index === stepIndex ? 'active' : undefined} />
           ))}
         </div>
@@ -194,8 +206,8 @@ export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantG
             onClick={() => {
               const nextIndex = Math.max(0, stepIndex - 1);
               setStepIndex(nextIndex);
-              if (sampleGuideSteps[nextIndex]) {
-                onStepChange?.(sampleGuideSteps[nextIndex].id);
+              if (steps[nextIndex]) {
+                onStepChange?.(steps[nextIndex].id);
               }
             }}
             disabled={stepIndex === 0}
@@ -213,8 +225,8 @@ export function SampleTenantGuide({ open, onClose, onStepChange }: SampleTenantG
               }
               const nextIndex = stepIndex + 1;
               setStepIndex(nextIndex);
-              if (sampleGuideSteps[nextIndex]) {
-                onStepChange?.(sampleGuideSteps[nextIndex].id);
+              if (steps[nextIndex]) {
+                onStepChange?.(steps[nextIndex].id);
               }
             }}
           >

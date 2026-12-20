@@ -60,7 +60,29 @@ export const sampleGuideSteps = [
     id: 'return',
     scrollBlock: 'center',
     target: '[data-guide="guide-button"]',
-    title: 'Reopen this tour anytime (Esc to close)',
+    title: 'Reopen this walkthrough anytime (Esc to close)',
     body: 'The sample tenant runs on local example data. Exit sample mode from the account menu when you are ready to connect a live tenant.',
   },
 ] as const satisfies readonly SampleGuideStep[];
+
+export function walkthroughStepsForMode(isSampleTenant: boolean): readonly SampleGuideStep[] {
+  if (isSampleTenant) {
+    return sampleGuideSteps;
+  }
+
+  return sampleGuideSteps.map((step) => {
+    if (step.id === 'search') {
+      return {
+        ...step,
+        body: 'Search any user, device, group, app, or policy in your tenant. Use `path:` to trace connections, `#` for filters, or `>` for commands.',
+      };
+    }
+    if (step.id === 'return') {
+      return {
+        ...step,
+        body: 'This walkthrough appears automatically only on your first sign-in. Click the ? icon in the top bar anytime to replay it.',
+      };
+    }
+    return step;
+  });
+}

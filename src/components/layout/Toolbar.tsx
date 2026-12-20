@@ -202,8 +202,8 @@ export function Toolbar({
             data-guide="guide-button"
             type="button"
             className="icon-button toolbar-guide-btn"
-            aria-label="Open sample tenant tour"
-            title="Open sample tenant tour"
+            aria-label={isSampleTenant ? 'Open sample tenant tour' : 'Open workspace walkthrough'}
+            title={isSampleTenant ? 'Open sample tenant tour' : 'Open workspace walkthrough'}
             onClick={onOpenGuide}
           >
             <HelpCircle size={16} aria-hidden="true" />
@@ -249,7 +249,7 @@ export function Toolbar({
                 }}
               >
                 <HelpCircle size={15} aria-hidden="true" />
-                Sample Tenant Tour
+                {isSampleTenant ? 'Sample Tenant Tour' : 'Workspace Walkthrough'}
               </button>
             )}
             <button type="button" onClick={onSignOut}>

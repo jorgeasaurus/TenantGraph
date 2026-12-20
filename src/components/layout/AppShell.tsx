@@ -8,6 +8,7 @@ import { commandShortcutLabel } from '../../utils/platformShortcut';
 import { QuickStartBar, type QuickStartScenarioId } from '../demo/QuickStartBar';
 import { SampleTenantGuide } from '../demo/SampleTenantGuide';
 import type { SampleGuideStep } from '../demo/sampleGuideSteps';
+import { hasSeenWalkthrough, markWalkthroughSeen } from '../demo/walkthroughStorage';
 import { InspectorDrawer } from '../details/InspectorDrawer';
 import { useSignInInvestigation } from '../details/useSignInInvestigation';
 import { GraphOverlays } from '../graph/GraphOverlays';
@@ -26,7 +27,9 @@ import { useWorkspaceMotion } from './useWorkspaceMotion';
 type AppShellProps = {
   accountName: string;
   client: GraphClient;
+  disableAutoWalkthrough?: boolean;
   isSampleTenant?: boolean;
+  walkthroughStorageKey?: string;
   onSignOut: () => void;
 };
 
@@ -36,9 +39,18 @@ type ToastMessage = {
   tone: 'success' | 'info' | 'error';
 };
 
-export function AppShell({ accountName, client, isSampleTenant = false, onSignOut }: AppShellProps) {
+export function AppShell({
+  accountName,
+  client,
+  disableAutoWalkthrough = false,
+  isSampleTenant = false,
+  walkthroughStorageKey,
+  onSignOut,
+}: AppShellProps) {
   const canvasRef = useRef<TenantGraphCanvasHandle>(null);
   const [sampleGuideOpen, setSampleGuideOpen] = useState(false);
+  const autoWalkthroughKeyRef = useRef<string | null>(null);
+  const effectiveWalkthroughKey = walkthroughStorageKey ?? (isSampleTenant ? 'sample' : accountName);
   const [quickStartDismissed, setQuickStartDismissed] = useState(false);
   const [canvasStats, setCanvasStats] = useState<TenantGraphCanvasStats | null>(null);
   const [resetVersion, setResetVersion] = useState(0);
@@ -64,7 +76,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   const signInInvestigation = useSignInInvestigation(
     client,
     derived.selectedEdge ? undefined : derived.selectedNode,
-    { autoLoad: effectiveInspectorOpen && state.inspectorTab === 'signins' },
+    { autoLoad: effectiveInspectorOpen && state.inspectorTab === 'signins' && !sampleGuideOpen },
   );
   const shortcutHint = commandShortcutLabel();
   const shellRef = useWorkspaceMotion({
@@ -235,8 +247,58 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
     });
   }, [actions]);
 
+  useEffect(() => {
+    if (
+      disableAutoWalkthrough ||
+      state.loading ||
+      state.graph.nodes.length === 0 ||
+      autoWalkthroughKeyRef.current === effectiveWalkthroughKey
+    ) {
+      return undefined;
+    }
+
+    if (hasSeenWalkthrough(effectiveWalkthroughKey)) {
+      autoWalkthroughKeyRef.current = effectiveWalkthroughKey;
+      return undefined;
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      autoWalkthroughKeyRef.current = effectiveWalkthroughKey;
+      if (state.omniboxOpen || hasOpenModalDialog()) {
+        return;
+      }
+      markWalkthroughSeen(effectiveWalkthroughKey);
+      setSampleGuideOpen(true);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
+  }, [
+    disableAutoWalkthrough,
+    effectiveWalkthroughKey,
+    state.graph.nodes.length,
+    state.loading,
+    state.omniboxOpen,
+  ]);
+
+  const closeWalkthrough = useCallback(() => {
+    markWalkthroughSeen(effectiveWalkthroughKey);
+    setSampleGuideOpen(false);
+  }, [effectiveWalkthroughKey]);
+
   const handleGuideStepChange = useCallback(
     (stepId: SampleGuideStep['id']) => {
+      if (stepId === 'orientation' || stepId === 'search' || stepId === 'return') {
+        if (state.leftDrawerTab) {
+          actions.closeLeftDrawer();
+        }
+        if (effectiveInspectorOpen) {
+          actions.closeInspector();
+        }
+        return;
+      }
+
       if (stepId === 'filters' || stepId === 'relationships') {
         if (state.leftDrawerTab !== 'filters') {
           actions.toggleLeftDrawer('filters');
@@ -263,7 +325,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         actions.openInspector(targetTab);
       }
     },
-    [actions, derived.selectedNode, state.graph.nodes, state.leftDrawerTab],
+    [actions, derived.selectedNode, effectiveInspectorOpen, state.graph.nodes, state.leftDrawerTab],
   );
 
   // Global keyboard shortcuts (Cmd/Ctrl+K, /, Esc layered dismiss, history, inspector tabs, copy evidence)
@@ -297,7 +359,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         }
         if (sampleGuideOpen) {
           event.preventDefault();
-          setSampleGuideOpen(false);
+          closeWalkthrough();
           return;
         }
         if (effectiveInspectorOpen) {
@@ -391,6 +453,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     actions,
+    closeWalkthrough,
     copyEvidence,
     derived.selectedEdge,
     derived.selectedNode,
@@ -442,7 +505,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         onJumpHistory={actions.jumpHistory}
         onNavigateBack={actions.navigateBack}
         onNavigateForward={actions.navigateForward}
-        onOpenGuide={isSampleTenant ? () => setSampleGuideOpen(true) : undefined}
+        onOpenGuide={() => setSampleGuideOpen(true)}
         onOpenOmnibox={() => actions.setOmniboxOpen(true)}
         onSetViewMode={actions.setViewMode}
         onSignOut={onSignOut}
@@ -529,7 +592,13 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           />
           {isSampleTenant && (
             <QuickStartBar
-              visible={!quickStartDismissed && !state.loading && !effectiveInspectorOpen && !state.leftDrawerTab}
+              visible={
+                !quickStartDismissed &&
+                !sampleGuideOpen &&
+                !state.loading &&
+                !effectiveInspectorOpen &&
+                !state.leftDrawerTab
+              }
               onDismiss={() => setQuickStartDismissed(true)}
               onRunScenario={runQuickStartScenario}
             />
@@ -641,13 +710,12 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
         onToggleZoneTypes={actions.toggleZoneTypes}
       />
 
-      {isSampleTenant && (
-        <SampleTenantGuide
-          open={sampleGuideOpen}
-          onClose={() => setSampleGuideOpen(false)}
-          onStepChange={handleGuideStepChange}
-        />
-      )}
+      <SampleTenantGuide
+        isSampleTenant={isSampleTenant}
+        open={sampleGuideOpen}
+        onClose={closeWalkthrough}
+        onStepChange={handleGuideStepChange}
+      />
 
       <div className="toast-region" role="status" aria-live="polite" aria-atomic="true">
         {toast && (
