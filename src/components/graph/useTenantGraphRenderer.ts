@@ -13,10 +13,28 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { TenantEdge, TenantGraph, TenantNode } from '../../models/tenantGraph';
 import { useLazyRef } from '../../utils/useLazyRef';
-import { applyCameraPose, cameraPoseForGraph, cameraPoseForZone, fitCameraToGraph, type CameraPose } from './graphCamera';
+import {
+  applyCameraPose,
+  cameraPoseForGraph,
+  cameraPoseForTilt,
+  cameraPoseForZone,
+  createOrthographicCamera,
+  MAX_CAMERA_ZOOM,
+  MIN_CAMERA_ZOOM,
+  ORTHO_CAMERA_Z,
+  ORTHO_TILT_25D_Y,
+  panPoseIfPointsOffscreen,
+  resizeOrthographicCamera,
+  type CameraPose,
+} from './graphCamera';
 import type { GraphHoverTarget } from './graphHoverCopy';
 import { updateGraphLabels, type GraphLabelTelemetry } from './graphLabelVisibility';
-import type { GraphZone } from './graphLayout';
+import type {
+  GraphLayoutMode,
+  GraphZone,
+  LayoutStabilityMetrics,
+  ResolvedGraphLayoutMode,
+} from './graphLayout';
 import { makeGraphPostProcessing } from './graphPostProcessing';
 import { buildTenantGraphScene, pointsForZone } from './tenantGraphSceneBuilder';
 import {
@@ -41,14 +59,25 @@ type IlluminationFlight = {
   startedAt: number;
 };
 
+type PreviousLayoutSnapshot = {
+  anchorNodeId?: string;
+  mode?: ResolvedGraphLayoutMode;
+  positions: Map<string, THREE.Vector3>;
+};
+
 type UseTenantGraphRendererOptions = {
+  activePathNodeIds?: readonly string[];
   centralNodeId?: string;
+  expandedFromNodeId?: string;
   focusedZoneId?: string;
   getImage: (nodeId: string) => HTMLImageElement | undefined;
   graph: TenantGraph;
+  layoutMode?: GraphLayoutMode;
   nodeImageVersion: number;
   selectedEdgeId?: string;
   selectedNodeId?: string;
+  tilt25D?: boolean;
+  onResolvedLayoutModeChange?: (mode: ResolvedGraphLayoutMode) => void;
   onSelectCluster?: (zoneId: string) => void;
   onSelectEdge: (edgeId: string) => void;
   onSelectNode: (nodeId: string) => void;
@@ -62,13 +91,18 @@ type TenantGraphRenderer = {
 };
 
 export function useTenantGraphRenderer({
+  activePathNodeIds,
   centralNodeId,
+  expandedFromNodeId,
   focusedZoneId,
   getImage,
   graph,
+  layoutMode = 'auto',
   nodeImageVersion,
   selectedEdgeId,
   selectedNodeId,
+  tilt25D = false,
+  onResolvedLayoutModeChange,
   onSelectCluster,
   onSelectEdge,
   onSelectNode,
@@ -76,7 +110,7 @@ export function useTenantGraphRenderer({
 }: UseTenantGraphRendererOptions): TenantGraphRenderer {
   const containerRef = useRef<HTMLElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const cameraRef = useRef<THREE.OrthographicCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const cameraFlightRef = useRef<ReturnType<typeof createTimeline> | undefined>(undefined);
   const cameraFocusKeyRef = useRef<string | undefined>(undefined);
@@ -98,11 +132,22 @@ export function useTenantGraphRenderer({
   });
   const labelVisibilityKeyRef = useRef('');
   const graphCountsRef = useRef({ edgeCount: 0, nodeCount: 0 });
+  const resolvedLayoutModeRef = useRef<ResolvedGraphLayoutMode>('hopRing');
+  const layoutStabilityRef = useRef<LayoutStabilityMetrics>({
+    existingCount: 0,
+    maxExistingDisplacement: 0,
+    medianExistingDisplacement: 0,
+    movedExistingCount: 0,
+    preservedFromPrevious: false,
+  });
+  const previousLayoutRef = useRef<PreviousLayoutSnapshot>({ positions: new Map() });
+  const primaryFocusPositionsRef = useRef<THREE.Vector3[]>([]);
   const nodePickablesRef = useRef<THREE.Object3D[]>([]);
   const particleObjectsRef = useRef<THREE.Object3D[]>([]);
   const positionsRef = useLazyRef(() => new Map<string, THREE.Vector3>());
   const pulseObjectsRef = useRef<THREE.Object3D[]>([]);
   const reducedMotionRef = useRef(false);
+  const tilt25DRef = useRef(tilt25D);
   const zonePickablesRef = useRef<THREE.Object3D[]>([]);
 
   const moveCameraToPose = useCallback((pose: CameraPose, animated = true) => {
@@ -122,34 +167,50 @@ export function useTenantGraphRenderer({
 
     const flight = createTimeline({
       defaults: {
-        duration: 720,
-        ease: 'inOut(3)',
+        duration: 540,
+        ease: 'out(3)',
       },
       onComplete: () => {
-        camera.position.copy(pose.position);
-        controls.target.copy(pose.target);
-        controls.update();
+        applyCameraPose(camera, controls, pose);
         if (cameraFlightRef.current === flight) {
           cameraFlightRef.current = undefined;
         }
       },
-      onUpdate: () => controls.update(),
+      onUpdate: () => {
+        camera.updateProjectionMatrix();
+        controls.update();
+      },
     });
     flight
-      .add(camera, {
-        x: pose.position.x,
-        y: pose.position.y,
-        z: pose.position.z,
-      }, 0)
-      .add(controls.target, {
-        x: pose.target.x,
-        y: pose.target.y,
-        z: pose.target.z,
-      }, 0);
+      .add(
+        camera.position,
+        {
+          x: pose.position.x,
+          y: pose.position.y,
+          z: pose.position.z,
+        },
+        0,
+      )
+      .add(
+        controls.target,
+        {
+          x: pose.target.x,
+          y: pose.target.y,
+          z: pose.target.z,
+        },
+        0,
+      )
+      .add(
+        camera,
+        {
+          zoom: pose.zoom,
+        },
+        0,
+      );
     cameraFlightRef.current = flight;
   }, []);
 
-  const startGraphIllumination = useCallback((duration = 2600) => {
+  const startGraphIllumination = useCallback((duration = 2000) => {
     if (illuminationObjectsRef.current.length === 0) {
       return;
     }
@@ -176,12 +237,20 @@ export function useTenantGraphRenderer({
 
     cameraFlightRef.current?.cancel();
     cameraFlightRef.current = undefined;
+    const targetPoints =
+      primaryFocusPositionsRef.current.length > 0 ? primaryFocusPositionsRef.current : positionsRef.current;
     if (positionsRef.current.size > 0) {
-      applyCameraPose(camera, controls, cameraPoseForGraph(camera, controls, positionsRef.current));
+      applyCameraPose(
+        camera,
+        controls,
+        cameraPoseForGraph(camera, controls, targetPoints, { tilt25D: tilt25DRef.current }),
+      );
     } else {
-      camera.position.set(98, 90, 148);
-      controls.target.set(0, 0, 0);
-      controls.update();
+      applyCameraPose(camera, controls, {
+        position: new THREE.Vector3(0, tilt25DRef.current ? ORTHO_TILT_25D_Y : 0, ORTHO_CAMERA_Z),
+        target: new THREE.Vector3(0, 0, 0),
+        zoom: 1,
+      });
     }
     startGraphIllumination();
   }, [positionsRef, startGraphIllumination]);
@@ -193,11 +262,19 @@ export function useTenantGraphRenderer({
       return;
     }
 
-    moveCameraToPose(cameraPoseForGraph(camera, controls, positionsRef.current));
+    const targetPoints =
+      primaryFocusPositionsRef.current.length > 0 ? primaryFocusPositionsRef.current : positionsRef.current;
+    moveCameraToPose(
+      cameraPoseForGraph(camera, controls, targetPoints, { tilt25D: tilt25DRef.current }),
+    );
   }, [moveCameraToPose, positionsRef]);
 
   const moveCameraToPoseEvent = useEffectEvent((pose: CameraPose) => {
     moveCameraToPose(pose);
+  });
+
+  const notifyLayoutMode = useEffectEvent((mode: ResolvedGraphLayoutMode) => {
+    onResolvedLayoutModeChange?.(mode);
   });
 
   const selectNode = useEffectEvent((nodeId: string) => {
@@ -213,28 +290,55 @@ export function useTenantGraphRenderer({
   });
 
   useEffect(() => {
+    if (tilt25DRef.current === tilt25D) {
+      return;
+    }
+    tilt25DRef.current = tilt25D;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (camera && controls) {
+      moveCameraToPose(cameraPoseForTilt(camera, controls, tilt25D));
+    }
+  }, [moveCameraToPose, tilt25D]);
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container) {
       return undefined;
     }
 
     const scene = makeScene();
-    const camera = new THREE.PerspectiveCamera(48, 1, 0.1, 2000);
+    const initialWidth = container.clientWidth || 1280;
+    const initialHeight = container.clientHeight || 720;
+    const camera = createOrthographicCamera(initialWidth, initialHeight);
     const renderer = makeRenderer();
-    renderer.info.autoReset = false;
     container.appendChild(renderer.domElement);
     const postProcessing = makeGraphPostProcessing(renderer, scene, camera);
 
     const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableRotate = false;
+    controls.enablePan = true;
+    controls.enableZoom = true;
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.maxDistance = 900;
-    controls.minDistance = 28;
+    controls.minZoom = MIN_CAMERA_ZOOM;
+    controls.maxZoom = MAX_CAMERA_ZOOM;
     controls.screenSpacePanning = true;
+    controls.zoomToCursor = true;
+    controls.mouseButtons = {
+      LEFT: THREE.MOUSE.PAN,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.PAN,
+    };
+    controls.touches = {
+      ONE: THREE.TOUCH.PAN,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
 
-    const motionQuery = typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-reduced-motion: reduce)')
-      : undefined;
+    const motionQuery =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : undefined;
     const syncReducedMotion = () => {
       const reduceMotion = motionQuery?.matches ?? false;
       reducedMotionRef.current = reduceMotion;
@@ -259,19 +363,16 @@ export function useTenantGraphRenderer({
     const resize = () => {
       const width = container.clientWidth || 1;
       const height = container.clientHeight || 1;
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
+      resizeOrthographicCamera(camera, width, height);
       renderer.setSize(width, height, false);
       postProcessing.resize(width, height, renderer.getPixelRatio());
-      if (positionsRef.current.size > 0) {
-        fitCameraToGraph(camera, controls, positionsRef.current);
-      }
+      labelVisibilityKeyRef.current = '';
       updateFocusGlow(container, camera, focusPointRef.current, focusProjectionRef.current);
     };
 
     const pointer = new THREE.Vector2();
     const raycaster = new THREE.Raycaster();
-    raycaster.params.Line = { threshold: 8 };
+    raycaster.params.Line = { threshold: 10 };
 
     const pickTarget = (event: PointerEvent | MouseEvent): Pick<TenantGraphHoverState, 'edge' | 'node' | 'zone'> => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -335,7 +436,11 @@ export function useTenantGraphRenderer({
       } else if (target.edge) {
         selectEdge(target.edge.id);
       } else if (target.zone) {
-        moveCameraToPoseEvent(cameraPoseForZone(camera, controls, target.zone, pointsForZone(target.zone, positionsRef.current)));
+        moveCameraToPoseEvent(
+          cameraPoseForZone(camera, controls, target.zone, pointsForZone(target.zone, positionsRef.current), {
+            tilt25D: tilt25DRef.current,
+          }),
+        );
         focusPointRef.current = target.zone.center;
         selectCluster(target.zone.id);
       }
@@ -361,7 +466,10 @@ export function useTenantGraphRenderer({
     let frameCount = 0;
     const debugTelemetry = Object.freeze({
       get cameraDistance() {
-        return Math.round(camera.position.distanceTo(controls.target) * 100) / 100;
+        return Math.round((camera.position.distanceTo(controls.target) / Math.max(camera.zoom, 0.01)) * 100) / 100;
+      },
+      get cameraZoom() {
+        return Math.round(camera.zoom * 1000) / 1000;
       },
       get canvasHeight() {
         return container.clientHeight;
@@ -384,8 +492,17 @@ export function useTenantGraphRenderer({
       get labelBoxes() {
         return labelTelemetryRef.current.labelBoxes.map((box) => Object.freeze({ ...box }));
       },
+      get layoutMode() {
+        return resolvedLayoutModeRef.current;
+      },
       get lines() {
         return renderer.info.render.lines;
+      },
+      get maxExistingDisplacement() {
+        return layoutStabilityRef.current.maxExistingDisplacement;
+      },
+      get medianExistingDisplacement() {
+        return layoutStabilityRef.current.medianExistingDisplacement;
       },
       get nodeCount() {
         return graphCountsRef.current.nodeCount;
@@ -415,6 +532,9 @@ export function useTenantGraphRenderer({
       },
       get textures() {
         return renderer.info.memory.textures;
+      },
+      get tilt25D() {
+        return tilt25DRef.current;
       },
       get totalLabelCount() {
         return labelTelemetryRef.current.totalLabelCount;
@@ -492,17 +612,32 @@ export function useTenantGraphRenderer({
       return undefined;
     }
 
+    if (graph.nodes.length === 0) {
+      previousLayoutRef.current = { positions: new Map() };
+      primaryFocusPositionsRef.current = [];
+    }
+
+    const previousLayout = previousLayoutRef.current;
     const renderedGraph = buildTenantGraphScene({
+      activePathNodeIds,
       centralNodeId,
+      expandedFromNodeId,
       focusedZoneId,
       getImage,
       graph,
+      layoutMode,
+      previousAnchorNodeId: previousLayout.anchorNodeId,
+      previousMode: previousLayout.mode,
+      previousPositions: previousLayout.positions,
       selectedEdgeId,
       selectedNodeId,
     });
 
     scene.add(renderedGraph.group);
     graphCountsRef.current = { edgeCount: graph.edges.length, nodeCount: graph.nodes.length };
+    resolvedLayoutModeRef.current = renderedGraph.layoutMode;
+    layoutStabilityRef.current = renderedGraph.stability;
+    notifyLayoutMode(renderedGraph.layoutMode);
     edgePickablesRef.current = renderedGraph.edgePickables;
     flowObjectsRef.current = renderedGraph.flowObjects;
     focusPointRef.current = renderedGraph.focusPoint;
@@ -519,28 +654,57 @@ export function useTenantGraphRenderer({
     illuminationObjectsRef.current = renderedGraph.illuminationObjects;
     illuminationRef.current = undefined;
     positionsRef.current = renderedGraph.positions;
+    primaryFocusPositionsRef.current = renderedGraph.primaryFocusPositions;
     pulseObjectsRef.current = renderedGraph.pulseObjects;
     zonePickablesRef.current = renderedGraph.zonePickables;
+
+    if (renderedGraph.positions.size > 0) {
+      previousLayoutRef.current = {
+        anchorNodeId: renderedGraph.anchorNodeId,
+        mode: renderedGraph.layoutMode,
+        positions: renderedGraph.positions,
+      };
+    }
 
     if (renderedGraph.positions.size > 0 && renderedGraph.illuminationKey !== illuminationGraphKeyRef.current) {
       illuminationGraphKeyRef.current = renderedGraph.illuminationKey;
       startGraphIllumination();
     }
-    if (renderedGraph.focusKey !== cameraFocusKeyRef.current) {
-      cameraFocusKeyRef.current = renderedGraph.focusKey;
-      const camera = cameraRef.current;
-      const controls = controlsRef.current;
-      if (camera && controls && renderedGraph.focusedZone) {
-        moveCameraToPose(
-          cameraPoseForZone(
-            camera,
-            controls,
-            renderedGraph.focusedZone,
-            pointsForZone(renderedGraph.focusedZone, renderedGraph.positions),
-          ),
+
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (camera && controls) {
+      if (renderedGraph.focusKey !== cameraFocusKeyRef.current) {
+        cameraFocusKeyRef.current = renderedGraph.focusKey;
+        if (renderedGraph.focusedZone) {
+          moveCameraToPose(
+            cameraPoseForZone(
+              camera,
+              controls,
+              renderedGraph.focusedZone,
+              pointsForZone(renderedGraph.focusedZone, renderedGraph.positions),
+              { tilt25D: tilt25DRef.current },
+            ),
+          );
+        } else if (renderedGraph.primaryFocusPositions.length > 0) {
+          moveCameraToPose(
+            cameraPoseForGraph(camera, controls, renderedGraph.primaryFocusPositions, {
+              tilt25D: tilt25DRef.current,
+            }),
+          );
+        } else {
+          fitView();
+        }
+      } else if (renderedGraph.newlyAddedPositions.length > 0) {
+        const panPose = panPoseIfPointsOffscreen(
+          camera,
+          controls,
+          renderedGraph.newlyAddedPositions,
+          tilt25DRef.current,
         );
-      } else {
-        fitView();
+        if (panPose) {
+          moveCameraToPose(panPose);
+        }
       }
     }
 
@@ -559,11 +723,14 @@ export function useTenantGraphRenderer({
       zonePickablesRef.current = [];
     };
   }, [
+    activePathNodeIds,
     centralNodeId,
+    expandedFromNodeId,
     fitView,
     focusedZoneId,
     getImage,
     graph,
+    layoutMode,
     moveCameraToPose,
     nodeImageVersion,
     positionsRef,
@@ -610,21 +777,7 @@ function subscribeToMotionPreference(
 function makeScene(): THREE.Scene {
   const scene = new THREE.Scene();
   scene.background = null;
-  scene.fog = new THREE.Fog('#040714', 500, 980);
   scene.add(new THREE.AmbientLight('#c7f9ff', 0.76));
-
-  const light = new THREE.PointLight('#3fd1ff', 104, 880);
-  light.position.set(80, 140, 120);
-  scene.add(light);
-
-  const warmLight = new THREE.PointLight('#ff2bd6', 37, 580);
-  warmLight.position.set(-190, -70, -120);
-  scene.add(warmLight);
-
-  const signalLight = new THREE.PointLight('#14f195', 25, 520);
-  signalLight.position.set(170, -110, 80);
-  scene.add(signalLight);
-
   return scene;
 }
 
@@ -639,19 +792,19 @@ function makeRenderer(): THREE.WebGLRenderer {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.8));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.toneMappingExposure = 1.12;
   return renderer;
 }
 
 function updateFocusGlow(
   container: HTMLElement,
-  camera: THREE.PerspectiveCamera,
+  camera: THREE.OrthographicCamera,
   focusPosition?: THREE.Vector3,
   scratchVector = new THREE.Vector3(),
 ): void {
   const host = container.parentElement ?? container;
   if (!focusPosition) {
-    host.style.setProperty('--graph-focus-opacity', '0.38');
+    host.style.setProperty('--graph-focus-opacity', '0.32');
     host.style.setProperty('--graph-focus-x', '50%');
     host.style.setProperty('--graph-focus-y', '48%');
     return;
@@ -663,14 +816,14 @@ function updateFocusGlow(
   const x = ((projected.x + 1) / 2) * width;
   const y = ((1 - projected.y) / 2) * height;
 
-  host.style.setProperty('--graph-focus-opacity', '0.82');
+  host.style.setProperty('--graph-focus-opacity', '0.74');
   host.style.setProperty('--graph-focus-x', `${x}px`);
   host.style.setProperty('--graph-focus-y', `${y}px`);
 }
 
 function graphLabelVisibilityKey(
   container: HTMLElement,
-  camera: THREE.PerspectiveCamera,
+  camera: THREE.OrthographicCamera,
   controls: OrbitControls,
   hoverNodeId: string | undefined,
 ): string {
@@ -681,6 +834,7 @@ function graphLabelVisibilityKey(
     roundedCameraValue(controls.target.x),
     roundedCameraValue(controls.target.y),
     roundedCameraValue(controls.target.z),
+    Math.round(camera.zoom * 1000) / 1000,
     container.clientWidth,
     container.clientHeight,
     hoverNodeId ?? '',

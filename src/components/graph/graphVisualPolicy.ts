@@ -90,23 +90,31 @@ export function labelPriority(
   selected: boolean,
   central: boolean,
   relationshipDistance: number | undefined,
+  options?: { degree?: number; inActivePath?: boolean; isBroadTarget?: boolean },
 ): number {
   if (selected) {
     return 100;
+  }
+  if (options?.inActivePath) {
+    return 95;
   }
   if (relationshipDistance === 0) {
     return 96;
   }
   if (central) {
-    return 86;
+    return 88;
   }
   if (relationshipDistance === 1) {
-    return 74;
+    return 76;
   }
+  if (options?.isBroadTarget) {
+    return 72;
+  }
+  const degreeBoost = options?.degree ? Math.min(26, options.degree * 2) : 0;
   if (relationshipDistance === 2) {
-    return 42;
+    return 44 + Math.min(18, degreeBoost);
   }
-  return 12;
+  return 16 + degreeBoost;
 }
 
 export function edgeVisual(type: TenantRelationshipType): EdgeVisual {
@@ -163,7 +171,20 @@ export function directionEndpoints(
     return { source: target, target: source };
   }
 
-  if (['assignment', 'target', 'member', 'memberOf', 'detectedApp'].includes(edge.type)) {
+  if (
+    [
+      'accessed',
+      'assignment',
+      'blockedBy',
+      'detectedApp',
+      'evaluatedPolicy',
+      'grantedBy',
+      'member',
+      'memberOf',
+      'signedIn',
+      'target',
+    ].includes(edge.type)
+  ) {
     return { source, target };
   }
 
@@ -171,16 +192,18 @@ export function directionEndpoints(
 }
 
 export function edgeOffsetVector(source: THREE.Vector3, target: THREE.Vector3, amount: number): THREE.Vector3 {
-  const offset = new THREE.Vector3(target.z - source.z, 0, source.x - target.x);
+  const offset = new THREE.Vector3(-(target.y - source.y), target.x - source.x, 0);
   if (offset.lengthSq() === 0) {
-    return new THREE.Vector3(amount, 0, 0);
+    return new THREE.Vector3(0, amount, 0);
   }
   return offset.normalize().multiplyScalar(amount);
 }
 
 export function edgeLabelPosition(source: THREE.Vector3, target: THREE.Vector3, id: string): THREE.Vector3 {
   const midpoint = new THREE.Vector3().addVectors(source, target).multiplyScalar(0.5);
-  midpoint.y += 9 + (stableHash(id) % 9);
+  const offset = edgeOffsetVector(source, target, 10 + (stableHash(id) % 8));
+  midpoint.add(offset);
+  midpoint.z += 2;
   return midpoint;
 }
 

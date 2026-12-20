@@ -1,8 +1,15 @@
 import * as THREE from 'three';
 import type { TenantEdge, TenantGraph, TenantNode } from '../../models/tenantGraph';
-import { edgeColors, relationshipLabel, stableHash } from '../../utils/graphUtils';
+import { edgeColors, isVirtualTenantGroup, relationshipLabel, stableHash } from '../../utils/graphUtils';
 import { type GraphLabelData } from './graphLabelVisibility';
-import { type GraphZone, layoutGraph, makeEdgeGeometry } from './graphLayout';
+import {
+  type GraphLayoutMode,
+  type GraphZone,
+  type LayoutStabilityMetrics,
+  type ResolvedGraphLayoutMode,
+  layoutGraph,
+  makeEdgeGeometry,
+} from './graphLayout';
 import {
   buildRelationshipDistances,
   directionEndpoints,
@@ -18,11 +25,13 @@ import {
 import { iconColor, makeNodeIcon } from './nodeIcons';
 import {
   enableGraphBloom,
+  makeCausalLaneGuides,
   makeDependencyPulse,
   makeEdgeArrow,
   makeEdgeLabel,
   makeFocusRings,
   makeGraphParticleField,
+  makeHopRingGuides,
   makeLabel,
   makeNodeIllumination,
   makeNodeLayers,
@@ -35,6 +44,7 @@ import {
 } from './threeGraphObjects';
 
 export type TenantGraphSceneBuild = {
+  anchorNodeId?: string;
   edgePickables: THREE.Object3D[];
   flowObjects: THREE.Object3D[];
   focusKey: string;
@@ -44,27 +54,43 @@ export type TenantGraphSceneBuild = {
   illuminationKey: string;
   illuminationObjects: THREE.Object3D[];
   labelSprites: THREE.Sprite[];
+  layoutMode: ResolvedGraphLayoutMode;
+  newlyAddedPositions: THREE.Vector3[];
   nodePickables: THREE.Object3D[];
   particleObjects: THREE.Object3D[];
   positions: Map<string, THREE.Vector3>;
+  primaryFocusPositions: THREE.Vector3[];
   pulseObjects: THREE.Object3D[];
+  stability: LayoutStabilityMetrics;
   zonePickables: THREE.Object3D[];
 };
 
 type TenantGraphSceneOptions = {
+  activePathNodeIds?: readonly string[];
   centralNodeId?: string;
+  expandedFromNodeId?: string;
   focusedZoneId?: string;
   getImage: (nodeId: string) => HTMLImageElement | undefined;
   graph: TenantGraph;
+  layoutMode?: GraphLayoutMode;
+  previousAnchorNodeId?: string;
+  previousMode?: ResolvedGraphLayoutMode;
+  previousPositions?: ReadonlyMap<string, THREE.Vector3>;
   selectedEdgeId?: string;
   selectedNodeId?: string;
 };
 
 export function buildTenantGraphScene({
+  activePathNodeIds,
   centralNodeId,
+  expandedFromNodeId,
   focusedZoneId,
   getImage,
   graph,
+  layoutMode = 'auto',
+  previousAnchorNodeId,
+  previousMode,
+  previousPositions,
   selectedEdgeId,
   selectedNodeId,
 }: TenantGraphSceneOptions): TenantGraphSceneBuild {
@@ -77,25 +103,48 @@ export function buildTenantGraphScene({
   const particleObjects: THREE.Object3D[] = [];
   const pulseObjects: THREE.Object3D[] = [];
   const zonePickables: THREE.Object3D[] = [];
-  const { positions, zones } = layoutGraph(graph, centralNodeId);
+
+  const layout = layoutGraph(graph, {
+    activePathNodeIds,
+    centralNodeId,
+    expandedFromNodeId,
+    layoutMode,
+    previousAnchorNodeId,
+    previousMode,
+    previousPositions,
+    selectedNodeId,
+  });
+  const { positions, zones } = layout;
+
   const relationshipDistances = buildRelationshipDistances(graph, selectedNodeId);
   const hasRelationshipFocus = Boolean(selectedNodeId && relationshipDistances.size > 0);
   const focusedZone = focusedZoneId ? zones.find((zone) => zone.id === focusedZoneId) : undefined;
   const focusedZoneNodeIds = new Set(focusedZone?.nodeIds ?? []);
   const hasZoneFocus = Boolean(focusedZone && focusedZoneNodeIds.size > 0);
+  const activePathSet = new Set(activePathNodeIds ?? []);
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
+  const degreeByNodeId = computeDegreeMap(graph);
+
   const particles = makeGraphParticleField(positions, graph.nodes.length);
   particleObjects.push(particles.object);
   group.add(particles.object);
 
-  for (const zone of zones) {
-    const zoneObject = makeSemanticZone(zone);
-    zonePickables.push(...zoneObject.zonePickables);
-    group.add(zoneObject.object);
+  if (layout.mode === 'hopRing') {
+    if (layout.ringGuides.length > 0) {
+      group.add(makeHopRingGuides(layout.ringGuides));
+    }
+    for (const zone of zones) {
+      const zoneObject = makeSemanticZone(zone);
+      zonePickables.push(...zoneObject.zonePickables);
+      group.add(zoneObject.object);
+    }
+  } else if (layout.laneGuides.length > 0) {
+    group.add(makeCausalLaneGuides(layout.laneGuides));
   }
 
   addEdges({
-    centralNodeId,
+    activePathSet,
+    centralNodeId: layout.anchorNodeId,
     edgePickables,
     flowObjects,
     focusedZoneNodeIds,
@@ -103,16 +152,19 @@ export function buildTenantGraphScene({
     group,
     hasRelationshipFocus,
     hasZoneFocus,
+    layoutMode: layout.mode,
     nodeById,
     positions,
+    pulseObjects,
     relationshipDistances,
     selectedEdgeId,
     selectedNodeId,
-    pulseObjects,
   });
 
   addNodes({
-    centralNodeId,
+    activePathSet,
+    centralNodeId: layout.anchorNodeId,
+    degreeByNodeId,
     focusedZoneNodeIds,
     getImage,
     graph,
@@ -128,25 +180,54 @@ export function buildTenantGraphScene({
     selectedNodeId,
   });
 
+  const primaryFocusPositions: THREE.Vector3[] = [];
+  for (const id of layout.primaryFocusNodeIds) {
+    const pos = positions.get(id);
+    if (pos) {
+      primaryFocusPositions.push(pos);
+    }
+  }
+
+  const newlyAddedPositions: THREE.Vector3[] = [];
+  if (previousPositions && previousPositions.size > 0) {
+    for (const [id, pos] of positions.entries()) {
+      if (!previousPositions.has(id)) {
+        newlyAddedPositions.push(pos);
+      }
+    }
+  }
+
   return {
+    anchorNodeId: layout.anchorNodeId,
     edgePickables,
     flowObjects,
-    focusKey: cameraFocusKey(graph, centralNodeId, focusedZoneId),
+    focusKey: cameraFocusKey(
+      layout.mode,
+      layout.anchorNodeId,
+      focusedZoneId,
+      activePathNodeIds,
+      graph.nodes.length === 0,
+    ),
     focusedZone,
-    focusPoint: focusedZone?.center ?? focusPointForNode(positions, selectedNodeId ?? centralNodeId),
+    focusPoint: focusedZone?.center ?? focusPointForNode(positions, selectedNodeId ?? layout.anchorNodeId),
     group,
     illuminationKey: graphIlluminationKey(graph),
     illuminationObjects,
     labelSprites,
+    layoutMode: layout.mode,
+    newlyAddedPositions,
     nodePickables,
     particleObjects,
     positions,
+    primaryFocusPositions,
     pulseObjects,
+    stability: layout.stability,
     zonePickables,
   };
 }
 
 type EdgeBuildContext = {
+  activePathSet: ReadonlySet<string>;
   centralNodeId?: string;
   edgePickables: THREE.Object3D[];
   flowObjects: THREE.Object3D[];
@@ -155,15 +236,17 @@ type EdgeBuildContext = {
   group: THREE.Group;
   hasRelationshipFocus: boolean;
   hasZoneFocus: boolean;
+  layoutMode: ResolvedGraphLayoutMode;
   nodeById: Map<string, TenantNode>;
   positions: Map<string, THREE.Vector3>;
+  pulseObjects: THREE.Object3D[];
   relationshipDistances: Map<string, number>;
   selectedEdgeId?: string;
   selectedNodeId?: string;
-  pulseObjects: THREE.Object3D[];
 };
 
 function addEdges({
+  activePathSet,
   centralNodeId,
   edgePickables,
   flowObjects,
@@ -172,12 +255,13 @@ function addEdges({
   group,
   hasRelationshipFocus,
   hasZoneFocus,
+  layoutMode,
   nodeById,
   positions,
+  pulseObjects,
   relationshipDistances,
   selectedEdgeId,
   selectedNodeId,
-  pulseObjects,
 }: EdgeBuildContext): void {
   let anchorFlowCount = 0;
 
@@ -190,7 +274,12 @@ function addEdges({
 
     const color = edgeColors[edge.type] ?? '#64748b';
     const visual = edgeVisual(edge.type);
-    const activeEdge = edge.id === selectedEdgeId || edge.source === selectedNodeId || edge.target === selectedNodeId;
+    const onActivePath = activePathSet.size >= 2 && activePathSet.has(edge.source) && activePathSet.has(edge.target);
+    const activeEdge =
+      onActivePath ||
+      edge.id === selectedEdgeId ||
+      edge.source === selectedNodeId ||
+      edge.target === selectedNodeId;
     const edgeInFocusedZone = focusedZoneNodeIds.has(edge.source) && focusedZoneNodeIds.has(edge.target);
     const edgeTouchesAnchor =
       edge.source === selectedNodeId ||
@@ -209,7 +298,7 @@ function addEdges({
           ? Math.min(visual.activeOpacity * 0.86, Math.max(visual.opacity, relevanceOpacity))
           : Math.min(visual.opacity, relevanceOpacity);
     const material = makeEdgeMaterial(color, opacity, visual.dashSize, visual.gapSize);
-    const line = new THREE.Line(makeEdgeGeometry(source, target, edge.id), material);
+    const line = new THREE.Line(makeEdgeGeometry(source, target, edge.id, layoutMode), material);
     if (line.material instanceof THREE.LineDashedMaterial) {
       line.computeLineDistances();
     }
@@ -221,7 +310,7 @@ function addEdges({
     if (visual.doubleLine) {
       const offset = edgeOffsetVector(source, target, 3.4);
       const secondLine = new THREE.Line(
-        makeEdgeGeometry(source.clone().add(offset), target.clone().add(offset), `${edge.id}:double`),
+        makeEdgeGeometry(source.clone().add(offset), target.clone().add(offset), `${edge.id}:double`, layoutMode),
         material.clone() as THREE.LineBasicMaterial | THREE.LineDashedMaterial,
       );
       if (secondLine.material instanceof THREE.LineDashedMaterial) {
@@ -353,7 +442,9 @@ function addRelationshipCues({
 }
 
 type NodeBuildContext = {
+  activePathSet: ReadonlySet<string>;
   centralNodeId?: string;
+  degreeByNodeId: ReadonlyMap<string, number>;
   focusedZoneNodeIds: Set<string>;
   getImage: (nodeId: string) => HTMLImageElement | undefined;
   graph: TenantGraph;
@@ -370,7 +461,9 @@ type NodeBuildContext = {
 };
 
 function addNodes({
+  activePathSet,
   centralNodeId,
+  degreeByNodeId,
   focusedZoneNodeIds,
   getImage,
   graph,
@@ -393,17 +486,18 @@ function addNodes({
 
     const isCentral = node.id === centralNodeId;
     const isSelected = node.id === selectedNodeId;
+    const inActivePath = activePathSet.has(node.id);
     const relationshipDistance = relationshipDistances.get(node.id);
-    const nodeOpacity = nodeRelevanceOpacity(relationshipDistance, hasRelationshipFocus);
+    const nodeOpacity = inActivePath ? 1 : nodeRelevanceOpacity(relationshipDistance, hasRelationshipFocus);
     const dimmedByZone = hasZoneFocus && !focusedZoneNodeIds.has(node.id);
-    const dimmed = (hasRelationshipFocus && nodeOpacity <= 0.25) || dimmedByZone;
-    const isActive = isCentral || isSelected || relationshipDistance === 0 || relationshipDistance === 1;
-    const iconSize = isSelected ? 34 : isCentral ? 32 : 22;
+    const dimmed = !inActivePath && ((hasRelationshipFocus && nodeOpacity <= 0.25) || dimmedByZone);
+    const isActive = isCentral || isSelected || inActivePath || relationshipDistance === 0 || relationshipDistance === 1;
+    const iconSize = isSelected ? 34 : isCentral || inActivePath ? 32 : 22;
     const color = iconColor(node);
 
     const illumination = makeNodeIllumination(position, iconSize, color, {
       dimmed,
-      prominent: isCentral || isSelected,
+      prominent: isCentral || isSelected || inActivePath,
     });
     illuminationObjects.push(...(illumination.illuminationObjects ?? []));
     group.add(illumination.object);
@@ -433,7 +527,9 @@ function addNodes({
     });
     addNodeLabel({
       color,
+      degree: degreeByNodeId.get(node.id) ?? 0,
       group,
+      inActivePath,
       isCentral,
       isSelected,
       labelSprites,
@@ -519,7 +615,9 @@ function addNodeIcon({
 
 type NodeLabelContext = {
   color: string;
+  degree: number;
   group: THREE.Group;
+  inActivePath: boolean;
   isCentral: boolean;
   isSelected: boolean;
   labelSprites: THREE.Sprite[];
@@ -530,7 +628,9 @@ type NodeLabelContext = {
 
 function addNodeLabel({
   color,
+  degree,
   group,
+  inActivePath,
   isCentral,
   isSelected,
   labelSprites,
@@ -538,11 +638,19 @@ function addNodeLabel({
   position,
   relationshipDistance,
 }: NodeLabelContext): void {
-  const label = makeLabel(node.label, position, isCentral || isSelected, color);
+  const prominent = isCentral || isSelected || inActivePath;
+  const label = makeLabel(node.label, position, prominent, color);
   label.userData.graphLabel = {
+    basePosition: position.clone(),
     direct: relationshipDistance === 1,
+    labelText: node.label,
     nodeId: node.id,
-    priority: labelPriority(isSelected, isCentral, relationshipDistance),
+    priority: labelPriority(isSelected, isCentral, relationshipDistance, {
+      degree,
+      inActivePath,
+      isBroadTarget: isVirtualTenantGroup(node),
+    }),
+    prominent,
     relationshipDistance,
     selected: isSelected,
   } satisfies GraphLabelData;
@@ -564,17 +672,32 @@ export function pointsForZone(zone: GraphZone, positions: Map<string, THREE.Vect
   return points;
 }
 
+function computeDegreeMap(graph: TenantGraph): Map<string, number> {
+  const degrees = new Map<string, number>();
+  for (const edge of graph.edges) {
+    degrees.set(edge.source, (degrees.get(edge.source) ?? 0) + 1);
+    degrees.set(edge.target, (degrees.get(edge.target) ?? 0) + 1);
+  }
+  return degrees;
+}
+
 function focusPointForNode(positions: Map<string, THREE.Vector3>, nodeId: string | undefined): THREE.Vector3 | undefined {
   return nodeId ? positions.get(nodeId) : undefined;
 }
 
-function cameraFocusKey(graph: TenantGraph, centralNodeId: string | undefined, focusedZoneId: string | undefined): string {
+function cameraFocusKey(
+  layoutMode: ResolvedGraphLayoutMode,
+  anchorNodeId: string | undefined,
+  focusedZoneId: string | undefined,
+  activePathNodeIds: readonly string[] | undefined,
+  isEmpty: boolean,
+): string {
   return [
+    isEmpty ? 'empty' : 'loaded',
+    layoutMode,
     focusedZoneId ?? 'graph',
-    centralNodeId ?? '',
-    graph.nodes.length,
-    graph.edges.length,
-    graph.nodes.map((node) => node.id).join('|'),
+    anchorNodeId ?? '',
+    activePathNodeIds && activePathNodeIds.length >= 2 ? activePathNodeIds.join('|') : '',
   ].join(':');
 }
 

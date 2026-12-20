@@ -127,6 +127,32 @@ describe('workspace sign-in projection', () => {
   });
 });
 
+describe('workspace anchor & layout mode stability', () => {
+  it('keeps the hop-ring anchor stable when selecting other nodes and updates it only on centerOnNode', () => {
+    const overview = {
+      graph: {
+        nodes: [
+          { id: 'user:me', type: 'user' as const, label: 'Mark Scout' },
+          { id: 'device:one', type: 'device' as const, label: 'MDR-MARK-WIN11' },
+        ],
+        edges: [{ id: 'e1', source: 'user:me', target: 'device:one', type: 'primaryUser' as const }],
+      },
+      warnings: [],
+    };
+    let state = workspaceReducer(initialWorkspaceState(), { type: 'overviewLoaded', result: overview });
+
+    state = workspaceReducer(state, { type: 'selectNode', nodeId: 'device:one' });
+    expect(state.selectedNodeId).toBe('device:one');
+    expect(state.centralNodeId).toBe('user:me');
+
+    state = workspaceReducer(state, { type: 'centerOnNode', nodeId: 'device:one' });
+    expect(state.centralNodeId).toBe('device:one');
+
+    state = workspaceReducer(state, { type: 'setLayoutMode', layoutMode: 'causalFlow' });
+    expect(state.layoutMode).toBe('causalFlow');
+  });
+});
+
 function signInEvent(id: string, errorCode: number, conditionalAccessStatus: string): SignInEvent {
   return {
     appDisplayName: 'Azure Portal',

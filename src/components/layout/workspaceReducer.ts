@@ -18,6 +18,7 @@ import {
   mergeTenantGraphs,
 } from '../../utils/graphUtils';
 import { nodeTypesForZone } from '../../utils/graphZones';
+import type { GraphLayoutMode } from '../graph/graphLayout';
 
 const defaultGraphObjectLimit = 180;
 const graphObjectLimitStep = 180;
@@ -35,6 +36,8 @@ export type WorkspaceState = {
   graph: TenantGraph;
   graphObjectLimit: number;
   inspectorOpen: boolean;
+  lastExpandedNodeId?: string;
+  layoutMode: GraphLayoutMode;
   loading: string;
   pathTargetId?: string;
   permissionError?: string;
@@ -50,6 +53,7 @@ export type WorkspaceState = {
 };
 
 export type WorkspaceAction =
+  | { type: 'centerOnNode'; nodeId: string }
   | { type: 'closeInspector' }
   | { type: 'expandFailed'; error: string }
   | { type: 'expandLoaded'; depth: number; nodeId: string; result: TenantGraphResult }
@@ -63,6 +67,7 @@ export type WorkspaceAction =
   | { type: 'selectNode'; nodeId: string }
   | { type: 'setDepth'; depth: number }
   | { type: 'setFocusDepth'; focusDepth: number }
+  | { type: 'setLayoutMode'; layoutMode: GraphLayoutMode }
   | { type: 'setPathTarget'; targetId?: string }
   | { type: 'setSearchTerm'; searchTerm: string }
   | { type: 'showMoreGraph'; total: number }
@@ -81,6 +86,7 @@ export function initialWorkspaceState(): WorkspaceState {
     graph: emptyTenantGraph,
     graphObjectLimit: defaultGraphObjectLimit,
     inspectorOpen: true,
+    layoutMode: 'auto',
     loading: 'Loading tenant graph…',
     relationshipFilter: defaultRelationshipFilter(),
     remoteResults: [],
@@ -94,6 +100,13 @@ export function initialWorkspaceState(): WorkspaceState {
 
 export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
+    case 'centerOnNode':
+      return {
+        ...state,
+        centralNodeId: action.nodeId,
+        focusedZoneId: undefined,
+        selectedNodeId: action.nodeId,
+      };
     case 'closeInspector':
       return { ...state, inspectorOpen: false, selectedEdgeId: undefined };
     case 'expandFailed':
@@ -105,6 +118,7 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
         expandedDepthByNode: shouldMarkExpanded(action.result)
           ? { ...state.expandedDepthByNode, [action.nodeId]: action.depth }
           : state.expandedDepthByNode,
+        lastExpandedNodeId: action.nodeId,
       };
     case 'overviewFailed':
       return { ...state, error: action.error, loading: '' };
@@ -164,20 +178,26 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
     }
     case 'selectEdge':
       return { ...state, selectedEdgeId: action.edgeId, inspectorOpen: true };
-    case 'selectNode':
+    case 'selectNode': {
+      const hasExistingCentral = Boolean(
+        state.centralNodeId && state.graph.nodes.some((node) => node.id === state.centralNodeId),
+      );
       return {
         ...state,
         selectedNodeId: action.nodeId,
-        centralNodeId: action.nodeId,
+        centralNodeId: hasExistingCentral ? state.centralNodeId : action.nodeId,
         focusedZoneId: undefined,
         selectedEdgeId: undefined,
         pathTargetId: undefined,
         inspectorOpen: true,
       };
+    }
     case 'setDepth':
       return { ...state, depth: action.depth };
     case 'setFocusDepth':
       return { ...state, focusDepth: action.focusDepth };
+    case 'setLayoutMode':
+      return { ...state, layoutMode: action.layoutMode, focusedZoneId: undefined };
     case 'setPathTarget':
       return { ...state, pathTargetId: action.targetId };
     case 'setSearchTerm':

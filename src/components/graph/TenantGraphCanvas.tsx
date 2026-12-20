@@ -1,6 +1,7 @@
 import { useImperativeHandle, useState, type Ref } from 'react';
 import type { TenantGraph } from '../../models/tenantGraph';
 import { describeHover } from './graphHoverCopy';
+import type { GraphLayoutMode, ResolvedGraphLayoutMode } from './graphLayout';
 import { useNodeImageCache } from './useNodeImageCache';
 import { useTenantGraphRenderer, type TenantGraphHoverState } from './useTenantGraphRenderer';
 
@@ -10,26 +11,36 @@ export type TenantGraphCanvasHandle = {
 };
 
 type TenantGraphCanvasProps = {
+  activePathNodeIds?: readonly string[];
   centralNodeId?: string;
   'data-guide'?: string;
+  expandedFromNodeId?: string;
   focusedZoneId?: string;
   graph: TenantGraph;
+  layoutMode?: GraphLayoutMode;
   ref?: Ref<TenantGraphCanvasHandle>;
   selectedEdgeId?: string;
   selectedNodeId?: string;
-  onSelectEdge: (edgeId: string) => void;
+  tilt25D?: boolean;
+  onResolvedLayoutModeChange?: (mode: ResolvedGraphLayoutMode) => void;
   onSelectCluster?: (zoneId: string) => void;
+  onSelectEdge: (edgeId: string) => void;
   onSelectNode: (nodeId: string) => void;
 };
 
 export function TenantGraphCanvas({
+  activePathNodeIds,
   centralNodeId,
   'data-guide': dataGuide,
+  expandedFromNodeId,
   focusedZoneId,
   graph,
+  layoutMode = 'auto',
   ref,
   selectedEdgeId,
   selectedNodeId,
+  tilt25D = false,
+  onResolvedLayoutModeChange,
   onSelectCluster,
   onSelectEdge,
   onSelectNode,
@@ -37,13 +48,18 @@ export function TenantGraphCanvas({
   const [hover, setHover] = useState<TenantGraphHoverState>();
   const { getImage, version: nodeImageVersion } = useNodeImageCache(graph.nodes);
   const { containerRef, fitView, resetView } = useTenantGraphRenderer({
+    activePathNodeIds,
     centralNodeId,
+    expandedFromNodeId,
     focusedZoneId,
     getImage,
     graph,
+    layoutMode,
     nodeImageVersion,
     selectedEdgeId,
     selectedNodeId,
+    tilt25D,
+    onResolvedLayoutModeChange,
     onSelectCluster,
     onSelectEdge,
     onSelectNode,

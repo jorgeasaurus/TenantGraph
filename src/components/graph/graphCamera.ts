@@ -5,117 +5,214 @@ import type { GraphZone } from './graphLayout';
 export type CameraPose = {
   position: THREE.Vector3;
   target: THREE.Vector3;
+  zoom: number;
 };
 
-type CameraFitOptions = {
-  minRadius?: number;
+export type CameraFitOptions = {
+  margin?: number;
+  maxZoom?: number;
+  minSpan?: number;
   padding?: number;
-  targetYOffset?: number;
+  tilt25D?: boolean;
 };
 
-const graphFitMinRadius = 58;
-const graphFitPaddingWide = 1.02;
-const graphFitPaddingNarrow = 1.16;
-const graphFitTargetYOffset = -16;
+export const ORTHO_CAMERA_Z = 520;
+export const ORTHO_TILT_25D_Y = -175;
+export const MIN_CAMERA_ZOOM = 0.14;
+export const MAX_CAMERA_ZOOM = 4.2;
+
+export function createOrthographicCamera(width = 1280, height = 720): THREE.OrthographicCamera {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const camera = new THREE.OrthographicCamera(-safeW / 2, safeW / 2, safeH / 2, -safeH / 2, -600, 2000);
+  camera.position.set(0, 0, ORTHO_CAMERA_Z);
+  camera.up.set(0, 1, 0);
+  camera.zoom = 1;
+  camera.updateProjectionMatrix();
+  return camera;
+}
+
+export function resizeOrthographicCamera(
+  camera: THREE.OrthographicCamera,
+  width: number,
+  height: number,
+): void {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  camera.left = -safeW / 2;
+  camera.right = safeW / 2;
+  camera.top = safeH / 2;
+  camera.bottom = -safeH / 2;
+  camera.updateProjectionMatrix();
+}
+
+export function pixelsPerWorldUnit(camera: THREE.OrthographicCamera, viewportHeight?: number): number {
+  const frustumHeight = Math.max(1, camera.top - camera.bottom);
+  const pixelHeight = viewportHeight && viewportHeight > 0 ? viewportHeight : frustumHeight;
+  return (pixelHeight * camera.zoom) / frustumHeight;
+}
 
 export function fitCameraToGraph(
-  camera: THREE.PerspectiveCamera,
+  camera: THREE.OrthographicCamera,
   controls: OrbitControls,
   positions: Map<string, THREE.Vector3>,
+  options: CameraFitOptions = {},
 ): void {
-  applyCameraPose(camera, controls, cameraPoseForPoints(camera, controls, positions.values(), {
-    minRadius: graphFitMinRadius,
-    padding: camera.aspect < 0.78 ? graphFitPaddingNarrow : graphFitPaddingWide,
-    targetYOffset: graphFitTargetYOffset,
-  }));
+  applyCameraPose(camera, controls, cameraPoseForGraph(camera, controls, positions, options));
 }
 
 export function cameraPoseForGraph(
-  camera: THREE.PerspectiveCamera,
-  controls: OrbitControls,
-  positions: Map<string, THREE.Vector3>,
+  camera: THREE.OrthographicCamera,
+  _controls: OrbitControls,
+  positions: Map<string, THREE.Vector3> | Iterable<THREE.Vector3>,
+  options: CameraFitOptions = {},
 ): CameraPose {
-  return cameraPoseForPoints(camera, controls, positions.values(), {
-    minRadius: graphFitMinRadius,
-    padding: camera.aspect < 0.78 ? graphFitPaddingNarrow : graphFitPaddingWide,
-    targetYOffset: graphFitTargetYOffset,
+  const points = positions instanceof Map ? positions.values() : positions;
+  return cameraPoseForPoints(camera, points, {
+    margin: options.margin ?? 112,
+    maxZoom: options.maxZoom ?? 1.45,
+    minSpan: options.minSpan ?? 240,
+    padding: options.padding ?? 1.14,
+    tilt25D: options.tilt25D ?? false,
   });
 }
 
 export function cameraPoseForZone(
-  camera: THREE.PerspectiveCamera,
-  controls: OrbitControls,
+  camera: THREE.OrthographicCamera,
+  _controls: OrbitControls,
   zone: GraphZone,
   nodePositions: Iterable<THREE.Vector3> = zone.boundary,
+  options: CameraFitOptions = {},
 ): CameraPose {
   const points = [...nodePositions];
-  return cameraPoseForPoints(camera, controls, points.length > 0 ? points : zone.boundary, {
-    minRadius: 44,
-    padding: camera.aspect < 0.78 ? 1.38 : 1.22,
-    targetYOffset: -7,
+  return cameraPoseForPoints(camera, points.length > 0 ? points : zone.boundary, {
+    margin: options.margin ?? 84,
+    maxZoom: options.maxZoom ?? 1.8,
+    minSpan: options.minSpan ?? 180,
+    padding: options.padding ?? 1.2,
+    tilt25D: options.tilt25D ?? false,
   });
 }
 
+export function cameraPoseForTilt(
+  camera: THREE.OrthographicCamera,
+  controls: OrbitControls,
+  tilt25D: boolean,
+): CameraPose {
+  const target = controls.target.clone();
+  target.z = 0;
+  return {
+    position: new THREE.Vector3(target.x, target.y + (tilt25D ? ORTHO_TILT_25D_Y : 0), ORTHO_CAMERA_Z),
+    target,
+    zoom: camera.zoom,
+  };
+}
+
+export function panPoseIfPointsOffscreen(
+  camera: THREE.OrthographicCamera,
+  controls: OrbitControls,
+  points: readonly THREE.Vector3[],
+  tilt25D = false,
+): CameraPose | undefined {
+  if (points.length === 0) {
+    return undefined;
+  }
+
+  const halfVisibleW = Math.max(1, (camera.right - camera.left) / (2 * Math.max(camera.zoom, 0.05)));
+  const halfVisibleH = Math.max(1, (camera.top - camera.bottom) / (2 * Math.max(camera.zoom, 0.05)));
+  const minX = controls.target.x - halfVisibleW * 0.92;
+  const maxX = controls.target.x + halfVisibleW * 0.92;
+  const minY = controls.target.y - halfVisibleH * 0.92;
+  const maxY = controls.target.y + halfVisibleH * 0.92;
+
+  let offscreenCount = 0;
+  let sumX = 0;
+  let sumY = 0;
+
+  for (const point of points) {
+    sumX += point.x;
+    sumY += point.y;
+    if (point.x < minX || point.x > maxX || point.y < minY || point.y > maxY) {
+      offscreenCount += 1;
+    }
+  }
+
+  if (offscreenCount / points.length <= 0.5) {
+    return undefined;
+  }
+
+  const centroidX = sumX / points.length;
+  const centroidY = sumY / points.length;
+  const nextTarget = new THREE.Vector3(
+    THREE.MathUtils.lerp(controls.target.x, centroidX, 0.55),
+    THREE.MathUtils.lerp(controls.target.y, centroidY, 0.55),
+    0,
+  );
+
+  return {
+    position: new THREE.Vector3(nextTarget.x, nextTarget.y + (tilt25D ? ORTHO_TILT_25D_Y : 0), ORTHO_CAMERA_Z),
+    target: nextTarget,
+    zoom: camera.zoom,
+  };
+}
+
 export function applyCameraPose(
-  camera: THREE.PerspectiveCamera,
+  camera: THREE.OrthographicCamera,
   controls: OrbitControls,
   pose: CameraPose,
 ): void {
   camera.position.copy(pose.position);
+  camera.zoom = clampZoom(pose.zoom);
+  camera.updateProjectionMatrix();
   controls.target.copy(pose.target);
   controls.update();
 }
 
 function cameraPoseForPoints(
-  camera: THREE.PerspectiveCamera,
-  controls: OrbitControls,
+  camera: THREE.OrthographicCamera,
   points: Iterable<THREE.Vector3>,
-  options: CameraFitOptions,
+  options: Required<CameraFitOptions>,
 ): CameraPose {
   const pointList = [...points];
-  const center = pointList.length > 0 ? centerForPoints(pointList) : new THREE.Vector3();
-  const target = center.clone();
-  target.y += options.targetYOffset ?? 0;
-  const radius = Math.max(options.minRadius ?? 42, radiusForPoints(pointList, center) * (options.padding ?? 1.25));
-  const distance = distanceForRadius(camera, radius);
-  const direction = currentOrbitDirection(camera, controls);
+  const frustumWidth = Math.max(1, camera.right - camera.left);
+  const frustumHeight = Math.max(1, camera.top - camera.bottom);
+
+  if (pointList.length === 0) {
+    return {
+      position: new THREE.Vector3(0, options.tilt25D ? ORTHO_TILT_25D_Y : 0, ORTHO_CAMERA_Z),
+      target: new THREE.Vector3(0, 0, 0),
+      zoom: 1,
+    };
+  }
+
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (const point of pointList) {
+    minX = Math.min(minX, point.x);
+    maxX = Math.max(maxX, point.x);
+    minY = Math.min(minY, point.y);
+    maxY = Math.max(maxY, point.y);
+  }
+
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  const spanX = Math.max(options.minSpan, (maxX - minX + options.margin * 2) * options.padding);
+  const spanY = Math.max(options.minSpan, (maxY - minY + options.margin * 2) * options.padding);
+
+  const fitZoom = Math.min(frustumWidth / spanX, frustumHeight / spanY);
+  const zoom = clampZoom(Math.min(options.maxZoom, fitZoom));
+  const target = new THREE.Vector3(centerX, centerY, 0);
 
   return {
-    position: target.clone().add(direction.multiplyScalar(distance)),
+    position: new THREE.Vector3(centerX, centerY + (options.tilt25D ? ORTHO_TILT_25D_Y : 0), ORTHO_CAMERA_Z),
     target,
+    zoom,
   };
 }
 
-function centerForPoints(points: THREE.Vector3[]): THREE.Vector3 {
-  const box = new THREE.Box3().setFromPoints(points);
-  return box.getCenter(new THREE.Vector3());
-}
-
-function radiusForPoints(points: THREE.Vector3[], center: THREE.Vector3): number {
-  let radius = 0;
-  for (const point of points) {
-    radius = Math.max(radius, point.distanceTo(center));
-  }
-  return radius;
-}
-
-function distanceForRadius(camera: THREE.PerspectiveCamera, radius: number): number {
-  const verticalFov = THREE.MathUtils.degToRad(camera.fov || 48);
-  const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * Math.max(camera.aspect || 1, 0.1));
-  const limitingFov = Math.max(0.36, Math.min(verticalFov, horizontalFov));
-  return radius / Math.sin(limitingFov / 2);
-}
-
-function currentOrbitDirection(camera: THREE.PerspectiveCamera, controls: OrbitControls): THREE.Vector3 {
-  const direction = camera.position.clone().sub(controls.target);
-  if (direction.lengthSq() < 0.001) {
-    return new THREE.Vector3(0.48, 0.52, 1).normalize();
-  }
-
-  direction.normalize();
-  if (direction.y < 0.26) {
-    direction.y = 0.26;
-    direction.normalize();
-  }
-  return direction;
+function clampZoom(zoom: number): number {
+  return Math.max(MIN_CAMERA_ZOOM, Math.min(MAX_CAMERA_ZOOM, zoom));
 }

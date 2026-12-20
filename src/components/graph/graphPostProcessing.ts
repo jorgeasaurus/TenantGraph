@@ -41,7 +41,7 @@ const bloomOverlayShader = {
 export function makeGraphPostProcessing(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
-  camera: THREE.PerspectiveCamera,
+  camera: THREE.Camera,
 ): GraphPostProcessing {
   const bloomComposer = new EffectComposer(renderer);
   bloomComposer.renderToScreen = false;

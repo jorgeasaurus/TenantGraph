@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { GraphZone } from './graphLayout';
+import type { CausalLaneGuide, GraphZone, HopRingGuide } from './graphLayout';
 
 export const renderLayers = {
   background: 0,
@@ -85,7 +85,7 @@ export function makeFocusRings(position: THREE.Vector3, size: number, color: str
       }),
     );
     ring.position.copy(position);
-    ring.rotation.set(Math.PI * (0.42 + index * 0.2), seed * 0.01, Math.PI * (0.2 + index * 0.36));
+    ring.rotation.set(0, 0, seed * 0.01 + Math.PI * (0.2 + index * 0.36));
     ring.renderOrder = renderLayers.interactions + index;
     enableGraphBloom(ring);
     setPulse(ring, opacity, seed * 0.01 + index, 0.06, 1.2 + index * 0.34);
@@ -103,16 +103,15 @@ export function makeGraphParticleField(
 ): GraphObjectBundle<THREE.Points> {
   const bounds = graphPositionBounds(positions);
   const count = Math.min(520, Math.max(160, Math.round(Math.sqrt(Math.max(nodeCount, 1)) * 28)));
-  const width = Math.max(230, bounds.width + 190);
-  const depth = Math.max(230, bounds.depth + 190);
-  const height = Math.max(88, Math.min(170, 78 + Math.sqrt(Math.max(nodeCount, 1)) * 5.2));
+  const width = Math.max(260, bounds.width + 220);
+  const height = Math.max(260, bounds.height + 220);
   const vertices = new Float32Array(count * 3);
 
   for (let index = 0; index < count; index += 1) {
     const offset = index * 3;
     vertices[offset] = bounds.center.x + (seededUnit(index, 11) - 0.5) * width;
-    vertices[offset + 1] = bounds.center.y - 26 + seededUnit(index, 29) * height;
-    vertices[offset + 2] = bounds.center.z + (seededUnit(index, 47) - 0.5) * depth;
+    vertices[offset + 1] = bounds.center.y + (seededUnit(index, 29) - 0.5) * height;
+    vertices[offset + 2] = -24 - seededUnit(index, 47) * 48;
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -182,7 +181,7 @@ export function makeSemanticZone(zone: GraphZone): SemanticZoneObject {
   zonePickables.push(ring);
   group.add(ring);
 
-  const labelPosition = zone.center.clone().setY(-1);
+  const labelPosition = zone.labelPosition ? zone.labelPosition.clone() : zone.center.clone().setZ(1);
   group.add(makeZoneLabel(zone.label, zone.nodeCount, labelPosition, zone.color));
   group.userData.zone = zone;
   group.renderOrder = renderLayers.clusters;
@@ -208,8 +207,8 @@ export function makeNodeLayers(
       depthWrite: false,
     }),
   );
-  ring.position.copy(position);
-  ring.rotation.set(Math.PI * 0.42, 0, Math.PI * 0.18);
+  ring.position.set(position.x, position.y, position.z - 0.5);
+  ring.rotation.set(0, 0, Math.PI * 0.18);
   ring.renderOrder = renderLayers.nodes;
   if (options.active) {
     enableGraphBloom(ring);
@@ -227,8 +226,8 @@ export function makeNodeLayers(
       depthWrite: false,
     }),
   );
-  rim.position.copy(position);
-  rim.rotation.set(Math.PI * 0.48, 0, Math.PI * 0.25);
+  rim.position.set(position.x, position.y, position.z - 0.25);
+  rim.rotation.set(0, 0, Math.PI * 0.25);
   rim.renderOrder = renderLayers.nodes + 1;
   if (options.active) {
     enableGraphBloom(rim);
@@ -297,8 +296,7 @@ export function makeNodeIllumination(
       side: THREE.DoubleSide,
     }),
   );
-  floor.position.copy(position).add(new THREE.Vector3(0, -size * 0.34, 0));
-  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(position.x, position.y, position.z - 2);
   floor.renderOrder = renderLayers.nodes + 1;
   floor.visible = false;
   enableGraphBloom(floor);
@@ -317,8 +315,8 @@ export function makeNodeIllumination(
       depthWrite: false,
     }),
   );
-  ring.position.copy(position);
-  ring.rotation.set(Math.PI * 0.45, 0, Math.PI * 0.18);
+  ring.position.set(position.x, position.y, position.z - 1);
+  ring.rotation.set(0, 0, Math.PI * 0.18);
   ring.renderOrder = renderLayers.nodes + 1;
   ring.visible = false;
   enableGraphBloom(ring);
@@ -345,8 +343,7 @@ export function makeSelectionAnchor(position: THREE.Vector3, size: number, color
       depthWrite: false,
     }),
   );
-  plate.position.copy(position).add(new THREE.Vector3(0, -size * 0.28, 0));
-  plate.rotation.x = Math.PI / 2;
+  plate.position.set(position.x, position.y, position.z - 1);
   plate.renderOrder = renderLayers.interactions + 2;
   enableGraphBloom(plate);
   setPulse(plate, visualBrillianceOpacity(0.34), seed * 0.02, 0.045, 1.45);
@@ -469,7 +466,7 @@ export function makeEdgeArrow(
       depthWrite: false,
     }),
   );
-  arrow.position.copy(source).lerp(target, 0.67).add(new THREE.Vector3(0, 3.2, 0));
+  arrow.position.copy(source).lerp(target, 0.67).add(new THREE.Vector3(0, 0, 1));
   arrow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
   arrow.renderOrder = renderLayers.edges + 3;
   return arrow;
@@ -514,7 +511,7 @@ export function makeDependencyPulse(
       depthWrite: false,
     }),
   );
-  marker.position.copy(source).lerp(target, 0.5).add(new THREE.Vector3(0, 5.5, 0));
+  marker.position.copy(source).lerp(target, 0.5).add(new THREE.Vector3(0, 0, 1.5));
   marker.renderOrder = renderLayers.edges + 4;
   enableGraphBloom(marker);
   setPulse(marker, visualBrillianceOpacity(0.68), seed * 0.01, 0.26, 2.4);
@@ -580,7 +577,15 @@ export function animateFlowObjects(objects: readonly THREE.Object3D[], elapsed: 
 
     const progress = (elapsed * flow.speed + flow.phase) % 1;
     object.position.copy(flow.source).lerp(flow.target, progress);
-    object.position.y += Math.sin(progress * Math.PI) * flow.arcHeight + 3;
+    const dx = flow.target.x - flow.source.x;
+    const dy = flow.target.y - flow.source.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const perpX = -dy / len;
+    const perpY = dx / len;
+    const arc = Math.sin(progress * Math.PI) * Math.min(18, flow.arcHeight * 0.65) + 1.5;
+    object.position.x += perpX * arc;
+    object.position.y += perpY * arc;
+    object.position.z += 2;
     object.scale.setScalar(0.82 + Math.sin(progress * Math.PI) * 0.42);
     const material = (object as THREE.Mesh).material;
     if (material && !Array.isArray(material)) {
@@ -673,26 +678,26 @@ function makeParticleTexture(): THREE.Texture {
 
 function graphPositionBounds(positions: ReadonlyMap<string, THREE.Vector3>): {
   center: THREE.Vector3;
-  depth: number;
+  height: number;
   width: number;
 } {
   if (positions.size === 0) {
-    return { center: new THREE.Vector3(), depth: 0, width: 0 };
+    return { center: new THREE.Vector3(), height: 0, width: 0 };
   }
 
-  const min = new THREE.Vector3(Number.POSITIVE_INFINITY, 0, Number.POSITIVE_INFINITY);
-  const max = new THREE.Vector3(Number.NEGATIVE_INFINITY, 0, Number.NEGATIVE_INFINITY);
+  const min = new THREE.Vector3(Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, 0);
+  const max = new THREE.Vector3(Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, 0);
 
   for (const position of positions.values()) {
     min.x = Math.min(min.x, position.x);
-    min.z = Math.min(min.z, position.z);
+    min.y = Math.min(min.y, position.y);
     max.x = Math.max(max.x, position.x);
-    max.z = Math.max(max.z, position.z);
+    max.y = Math.max(max.y, position.y);
   }
 
   return {
-    center: new THREE.Vector3((min.x + max.x) / 2, 0, (min.z + max.z) / 2),
-    depth: max.z - min.z,
+    center: new THREE.Vector3((min.x + max.x) / 2, (min.y + max.y) / 2, 0),
+    height: max.y - min.y,
     width: max.x - min.x,
   };
 }
@@ -750,12 +755,113 @@ function makeZoneLabel(text: string, count: number, position: THREE.Vector3, col
   return sprite;
 }
 
+export function makeHopRingGuides(guides: readonly HopRingGuide[]): THREE.Group {
+  const group = new THREE.Group();
+  const segments = 96;
+
+  for (const guide of guides) {
+    const points: THREE.Vector3[] = [];
+    for (let index = 0; index <= segments; index += 1) {
+      const angle = (index / segments) * Math.PI * 2;
+      points.push(new THREE.Vector3(Math.cos(angle) * guide.radius, Math.sin(angle) * guide.radius, -5));
+    }
+
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(points),
+      new THREE.LineDashedMaterial({
+        color: '#38bdf8',
+        dashSize: 10,
+        depthWrite: false,
+        gapSize: 8,
+        opacity: 0.22,
+        transparent: true,
+      }),
+    );
+    line.computeLineDistances();
+    line.renderOrder = renderLayers.background + 2;
+    group.add(line);
+
+    const badge = makeGuidePill(guide.label, new THREE.Vector3(0, guide.radius + 14, -2), '#38bdf8');
+    group.add(badge);
+  }
+
+  return group;
+}
+
+export function makeCausalLaneGuides(guides: readonly CausalLaneGuide[]): THREE.Group {
+  const group = new THREE.Group();
+
+  for (const guide of guides) {
+    const topY = guide.maxY + 26;
+    const bottomY = guide.minY - 24;
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(guide.x, bottomY, -5),
+        new THREE.Vector3(guide.x, topY, -5),
+      ]),
+      new THREE.LineDashedMaterial({
+        color: '#60a5fa',
+        dashSize: 8,
+        depthWrite: false,
+        gapSize: 8,
+        opacity: 0.24,
+        transparent: true,
+      }),
+    );
+    line.computeLineDistances();
+    line.renderOrder = renderLayers.background + 2;
+    group.add(line);
+
+    const header = makeGuidePill(guide.label, new THREE.Vector3(guide.x, topY + 20, -1), '#7dd3fc');
+    group.add(header);
+  }
+
+  return group;
+}
+
+function makeGuidePill(text: string, position: THREE.Vector3, color: string): THREE.Sprite {
+  const canvas = getCachedCanvas(labelCanvasCache, ['guide-pill', text, color].join('|'), () => {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    canvas.width = 512;
+    canvas.height = 96;
+
+    if (context) {
+      context.font = '700 28px Aptos, Segoe UI, sans-serif';
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      const width = Math.min(canvas.width - 36, context.measureText(text).width + 52);
+      const x = (canvas.width - width) / 2;
+      context.fillStyle = 'rgba(4, 12, 28, 0.84)';
+      context.strokeStyle = color;
+      context.lineWidth = 2.5;
+      roundRect(context, x, 20, width, 56, 26);
+      context.fill();
+      context.stroke();
+      context.fillStyle = 'rgba(224, 242, 254, 0.94)';
+      context.fillText(text, canvas.width / 2, 48);
+    }
+
+    return canvas;
+  });
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false }),
+  );
+  sprite.position.copy(position);
+  sprite.scale.set(118, 22, 1);
+  sprite.renderOrder = renderLayers.clusters + 3;
+  return sprite;
+}
+
 function makeBoundaryFillGeometry(zone: GraphZone): THREE.BufferGeometry {
-  const vertices: number[] = [zone.center.x, -14, zone.center.z];
+  const vertices: number[] = [zone.center.x, zone.center.y, -4];
   const indices: number[] = [];
 
   for (const point of zone.boundary) {
-    vertices.push(point.x, -14, point.z);
+    vertices.push(point.x, point.y, -4);
   }
 
   for (let index = 1; index <= zone.boundary.length; index += 1) {

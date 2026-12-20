@@ -1,209 +1,93 @@
 import * as THREE from 'three';
-import type { TenantGraph, TenantNode } from '../../models/tenantGraph';
+import type { TenantGraph } from '../../models/tenantGraph';
 import { stableHash } from '../../utils/graphUtils';
-import { type GraphZoneDefinition, zoneForNode } from '../../utils/graphZones';
+import {
+  computeGraphLayout,
+  type CausalLaneGuide,
+  type GraphLayout,
+  type GraphLayoutMode,
+  type GraphLayoutOptions,
+  type GraphZone,
+  type HopRingGuide,
+  type LayoutStabilityMetrics,
+  MAX_INCREMENTAL_EXISTING_DISPLACEMENT,
+  MIN_NODE_SPACING,
+  resolveLayoutMode,
+  type ResolvedGraphLayoutMode,
+} from './layoutModes';
 
-export type GraphZone = GraphZoneDefinition & {
-  boundary: THREE.Vector3[];
-  center: THREE.Vector3;
-  nodeIds: string[];
-  nodeCount: number;
-  radius: number;
+export {
+  MAX_INCREMENTAL_EXISTING_DISPLACEMENT,
+  MIN_NODE_SPACING,
+  resolveLayoutMode,
+  type CausalLaneGuide,
+  type GraphLayout,
+  type GraphLayoutMode,
+  type GraphLayoutOptions,
+  type GraphZone,
+  type HopRingGuide,
+  type LayoutStabilityMetrics,
+  type ResolvedGraphLayoutMode,
 };
 
-export type GraphLayout = {
-  positions: Map<string, THREE.Vector3>;
-  zones: GraphZone[];
-};
+export function layoutGraph(
+  graph: TenantGraph,
+  centralNodeIdOrOptions?: string | GraphLayoutOptions,
+): GraphLayout {
+  const options: GraphLayoutOptions =
+    typeof centralNodeIdOrOptions === 'string'
+      ? { centralNodeId: centralNodeIdOrOptions }
+      : (centralNodeIdOrOptions ?? {});
 
-const layoutSpacing = {
-  boundaryPadding: 34,
-  bucketBaseRadius: 24,
-  bucketDensityRadius: 4.8,
-  maxZoneRadius: 170,
-  nodeRingBaseRadius: 10,
-  nodeRingStep: 9.6,
-  nodeVerticalStep: 3,
-  zoneNodePadding: 30,
-  zoneOrbitMax: 190,
-  zoneOrbitMin: 62,
-  zoneOrbitScale: 24,
-} as const;
-
-export function layoutGraph(graph: TenantGraph, centralNodeId?: string): GraphLayout {
-  const positions = new Map<string, THREE.Vector3>();
-  const zones = new Map<string, { definition: GraphZoneDefinition; nodes: TenantNode[] }>();
-  const central = centralNodeId ? graph.nodes.find((node) => node.id === centralNodeId) : graph.nodes[0];
-
-  if (central) {
-    positions.set(central.id, new THREE.Vector3(0, 0, 0));
-  }
-
-  for (const node of graph.nodes) {
-    if (node.id === central?.id) {
-      continue;
-    }
-    const definition = zoneForNode(node);
-    const zone = zones.get(definition.id) ?? { definition, nodes: [] };
-    zone.nodes.push(node);
-    zones.set(definition.id, zone);
-  }
-
-  const orderedZones = Array.from(zones.values()).toSorted(
-    (first, second) => first.definition.order - second.definition.order,
-  );
-  const zoneOrbit = Math.max(
-    layoutSpacing.zoneOrbitMin,
-    Math.min(layoutSpacing.zoneOrbitMax, layoutSpacing.zoneOrbitScale * Math.sqrt(Math.max(graph.nodes.length, 2))),
-  );
-  const renderedZones: GraphZone[] = [];
-
-  orderedZones.forEach((zone, zoneIndex) => {
-    const zoneAngle = -Math.PI / 2 + (zoneIndex / Math.max(orderedZones.length, 1)) * Math.PI * 2;
-    const zoneCenter = new THREE.Vector3(Math.cos(zoneAngle) * zoneOrbit, 0, Math.sin(zoneAngle) * zoneOrbit);
-    const typeBuckets = bucketByType(zone.nodes);
-    const bucketTypes = Array.from(typeBuckets.keys()).toSorted();
-    let zoneRadius = 42;
-
-    bucketTypes.forEach((type, typeIndex) => {
-      const nodes = typeBuckets.get(type) ?? [];
-      const bucketAngle = (typeIndex / Math.max(bucketTypes.length, 1)) * Math.PI * 2;
-      const bucketRadius = bucketTypes.length > 1
-        ? layoutSpacing.bucketBaseRadius + Math.sqrt(zone.nodes.length) * layoutSpacing.bucketDensityRadius
-        : 0;
-      const bucketCenter = zoneCenter
-        .clone()
-        .add(new THREE.Vector3(Math.cos(bucketAngle) * bucketRadius, 0, Math.sin(bucketAngle) * bucketRadius));
-
-      nodes.forEach((node, index) => {
-        const angle = index * 2.399963 + (stableHash(type) % 100) * 0.01;
-        const ring = Math.ceil(Math.sqrt(index + 1));
-        const radius = layoutSpacing.nodeRingBaseRadius + ring * layoutSpacing.nodeRingStep;
-        const y = ((stableHash(node.id) % 9) - 4) * layoutSpacing.nodeVerticalStep;
-        const position = new THREE.Vector3(
-          bucketCenter.x + Math.cos(angle) * radius,
-          y,
-          bucketCenter.z + Math.sin(angle) * radius,
-        );
-        positions.set(node.id, position);
-        zoneRadius = Math.max(zoneRadius, zoneCenter.distanceTo(position) + layoutSpacing.zoneNodePadding);
-      });
-    });
-
-    const zonePositions: THREE.Vector3[] = [];
-    for (const node of zone.nodes) {
-      const position = positions.get(node.id);
-      if (position) {
-        zonePositions.push(position);
-      }
-    }
-
-    renderedZones.push({
-      ...zone.definition,
-      boundary: makeZoneBoundary(zoneCenter, zonePositions, Math.min(layoutSpacing.maxZoneRadius, zoneRadius)),
-      center: zoneCenter,
-      nodeIds: zone.nodes.map((node) => node.id),
-      nodeCount: zone.nodes.length,
-      radius: Math.min(layoutSpacing.maxZoneRadius, zoneRadius),
-    });
-  });
-
-  return { positions, zones: renderedZones };
+  return computeGraphLayout(graph, options);
 }
 
-export function makeEdgeGeometry(source: THREE.Vector3, target: THREE.Vector3, id: string): THREE.BufferGeometry {
-  const distance = source.distanceTo(target);
-  const midpoint = new THREE.Vector3().addVectors(source, target).multiplyScalar(0.5);
-  const side = new THREE.Vector3(target.z - source.z, 0, source.x - target.x);
-  if (side.lengthSq() > 0) {
-    side.normalize().multiplyScalar((((stableHash(id) % 200) - 100) / 100) * Math.min(34, distance * 0.075));
+export function makeEdgeGeometry(
+  source: THREE.Vector3,
+  target: THREE.Vector3,
+  id: string,
+  mode: ResolvedGraphLayoutMode = 'hopRing',
+): THREE.BufferGeometry {
+  if (mode === 'causalFlow') {
+    return makeCausalEdgeGeometry(source, target);
   }
-  midpoint.y += Math.min(76, Math.max(10, distance * 0.13));
-  midpoint.add(side);
+
+  const distance = Math.hypot(target.x - source.x, target.y - source.y);
+  const midpoint = new THREE.Vector3().addVectors(source, target).multiplyScalar(0.5);
+  const perp = new THREE.Vector3(-(target.y - source.y), target.x - source.x, 0);
+  if (perp.lengthSq() > 0.0001) {
+    const hashSign = (((stableHash(id) % 200) - 100) / 100);
+    const curveOffset = hashSign * Math.min(24, Math.max(4, distance * 0.07));
+    perp.normalize().multiplyScalar(curveOffset);
+    midpoint.add(perp);
+  }
+  midpoint.z = Math.max(source.z, target.z);
 
   return new THREE.BufferGeometry().setFromPoints(
-    new THREE.QuadraticBezierCurve3(source.clone(), midpoint, target.clone()).getPoints(20),
+    new THREE.QuadraticBezierCurve3(source.clone(), midpoint, target.clone()).getPoints(18),
   );
 }
 
-function bucketByType(nodes: TenantNode[]): Map<string, TenantNode[]> {
-  const buckets = new Map<string, TenantNode[]>();
+function makeCausalEdgeGeometry(source: THREE.Vector3, target: THREE.Vector3): THREE.BufferGeometry {
+  const dx = target.x - source.x;
+  const dy = target.y - source.y;
+  const absDx = Math.abs(dx);
 
-  for (const node of nodes) {
-    const bucket = buckets.get(node.type) ?? [];
-    bucket.push(node);
-    buckets.set(node.type, bucket);
-  }
-
-  return buckets;
-}
-
-function makeZoneBoundary(
-  center: THREE.Vector3,
-  positions: THREE.Vector3[],
-  fallbackRadius: number,
-): THREE.Vector3[] {
-  const uniquePoints: THREE.Vector2[] = [];
-  for (const position of positions) {
-    const point = new THREE.Vector2(position.x, position.z);
-    if (!uniquePoints.some((candidate) => candidate.distanceToSquared(point) < 0.01)) {
-      uniquePoints.push(point);
-    }
-  }
-
-  if (uniquePoints.length < 3) {
-    return makeFallbackBoundary(center, fallbackRadius);
-  }
-
-  const hull = convexHull(uniquePoints);
-  const padded = hull.map((point) => {
-    const direction = new THREE.Vector2(point.x - center.x, point.y - center.z);
-    if (direction.lengthSq() === 0) {
-      direction.set(1, 0);
-    }
-    direction.normalize().multiplyScalar(layoutSpacing.boundaryPadding);
-    return new THREE.Vector3(point.x + direction.x, -14, point.y + direction.y);
-  });
-
-  return padded.length >= 3 ? padded : makeFallbackBoundary(center, fallbackRadius);
-}
-
-function makeFallbackBoundary(center: THREE.Vector3, radius: number): THREE.Vector3[] {
-  return Array.from({ length: 18 }, (_, index) => {
-    const angle = (index / 18) * Math.PI * 2;
-    return new THREE.Vector3(
-      center.x + Math.cos(angle) * radius,
-      -14,
-      center.z + Math.sin(angle) * radius,
+  if (absDx < 20) {
+    // Vertical edge within same lane: slight horizontal bow so it stays readable
+    const bow = Math.min(36, Math.max(16, Math.abs(dy) * 0.22));
+    const mid = new THREE.Vector3((source.x + target.x) / 2 + bow, (source.y + target.y) / 2, source.z);
+    return new THREE.BufferGeometry().setFromPoints(
+      new THREE.QuadraticBezierCurve3(source.clone(), mid, target.clone()).getPoints(18),
     );
-  });
-}
-
-function convexHull(points: THREE.Vector2[]): THREE.Vector2[] {
-  const sorted = points.toSorted((first, second) => first.x - second.x || first.y - second.y);
-  const lower: THREE.Vector2[] = [];
-  const upper: THREE.Vector2[] = [];
-
-  for (const point of sorted) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], point) <= 0) {
-      lower.pop();
-    }
-    lower.push(point);
   }
 
-  for (let index = sorted.length - 1; index >= 0; index -= 1) {
-    const point = sorted[index];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], point) <= 0) {
-      upper.pop();
-    }
-    upper.push(point);
-  }
+  const handle = Math.max(36, absDx * 0.45);
+  const dir = dx >= 0 ? 1 : -1;
+  const control1 = new THREE.Vector3(source.x + dir * handle, source.y, source.z);
+  const control2 = new THREE.Vector3(target.x - dir * handle, target.y, target.z);
 
-  lower.pop();
-  upper.pop();
-  return [...lower, ...upper];
-}
-
-function cross(origin: THREE.Vector2, first: THREE.Vector2, second: THREE.Vector2): number {
-  return (first.x - origin.x) * (second.y - origin.y) - (first.y - origin.y) * (second.x - origin.x);
+  return new THREE.BufferGeometry().setFromPoints(
+    new THREE.CubicBezierCurve3(source.clone(), control1, control2, target.clone()).getPoints(22),
+  );
 }
