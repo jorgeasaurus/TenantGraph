@@ -7,17 +7,25 @@ import { adminConsentUrl, hasMsalConfig, missingEnvVars } from './auth/msal';
 import { signOutWithMicrosoft } from './auth/signOut';
 import { createGraphClient, type GraphClient } from './graph/client';
 import { sampleTenantClient } from './demo/sampleTenantClient';
+import { requestedDemoTenantMode, type DemoTenantMode } from './demo/demoMode';
 
-type DemoTenantMode = 'none' | 'sample' | 'stress';
+type AppProps = {
+  hasMsalProvider?: boolean;
+};
 
-export default function App() {
+export default function App({ hasMsalProvider = true }: AppProps) {
   const [demoMode, setDemoMode] = useState<DemoTenantMode>(() => requestedDemoTenantMode());
   const openSampleTenant = () => {
     setDemoTenantUrlState('sample');
     setDemoMode('sample');
   };
   const closeDemoTenant = () => {
-    setDemoTenantUrlState('none');
+    const nextUrl = demoTenantUrl('none');
+    if (!hasMsalProvider && hasMsalConfig) {
+      window.location.assign(nextUrl);
+      return;
+    }
+    window.history.replaceState(null, '', nextUrl);
     setDemoMode('none');
   };
 
@@ -99,18 +107,7 @@ function DevStressAppShell({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
-function requestedDemoTenantMode(): DemoTenantMode {
-  const params = new URLSearchParams(window.location.search);
-  if (import.meta.env.DEV && params.get('stressTenant') === '1') {
-    return 'stress';
-  }
-  if (params.get('sampleTenant') === '1') {
-    return 'sample';
-  }
-  return 'none';
-}
-
-function setDemoTenantUrlState(mode: DemoTenantMode): void {
+function demoTenantUrl(mode: DemoTenantMode): string {
   const url = new URL(window.location.href);
   if (mode === 'sample') {
     url.searchParams.set('sampleTenant', '1');
@@ -122,7 +119,11 @@ function setDemoTenantUrlState(mode: DemoTenantMode): void {
     url.searchParams.delete('sampleTenant');
     url.searchParams.delete('stressTenant');
   }
-  window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+function setDemoTenantUrlState(mode: DemoTenantMode): void {
+  window.history.replaceState(null, '', demoTenantUrl(mode));
 }
 
 function LiveAppShell() {

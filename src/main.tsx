@@ -12,15 +12,16 @@ import {
   shouldRedirectToConfiguredOrigin,
 } from './auth/msal';
 import { AppFallbackScreen } from './components/AppFallbackScreen';
+import { shouldBypassMsalBootstrap } from './demo/demoMode';
 import './styles.css';
 
 const root = createRoot(document.getElementById('root') as HTMLElement);
 
-if (!hasMsalConfig) {
+if (shouldBypassMsalBootstrap(hasMsalConfig, window.location.search)) {
   root.render(
     <StrictMode>
       <AppRoot>
-        <App />
+        <App hasMsalProvider={false} />
       </AppRoot>
     </StrictMode>,
   );

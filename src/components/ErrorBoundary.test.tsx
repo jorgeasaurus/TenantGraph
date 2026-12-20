@@ -2,6 +2,7 @@ import type { AccountInfo } from '@azure/msal-browser';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { initializeMsalAccount } from '../auth/bootstrapMsal';
+import { requestedDemoTenantMode, shouldBypassMsalBootstrap } from '../demo/demoMode';
 import { AppFallbackScreen } from './AppFallbackScreen';
 import { ErrorBoundary } from './ErrorBoundary';
 
@@ -67,5 +68,16 @@ describe('initializeMsalAccount', () => {
       expect(result.message).toContain('sample tenant');
     }
     expect(errorSpy).toHaveBeenCalledOnce();
+  });
+});
+
+describe('shouldBypassMsalBootstrap', () => {
+  it('bypasses MSAL bootstrap for sample tenant recovery even when MSAL config exists', () => {
+    expect(requestedDemoTenantMode('?sampleTenant=1', false)).toBe('sample');
+    expect(shouldBypassMsalBootstrap(true, '?sampleTenant=1', false)).toBe(true);
+    expect(shouldBypassMsalBootstrap(true, '?stressTenant=1', true)).toBe(true);
+    expect(shouldBypassMsalBootstrap(true, '?stressTenant=1', false)).toBe(false);
+    expect(shouldBypassMsalBootstrap(true, '', false)).toBe(false);
+    expect(shouldBypassMsalBootstrap(false, '', false)).toBe(true);
   });
 });

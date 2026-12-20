@@ -21,13 +21,33 @@ export const configuredRedirectOrigin = configuredRedirectUri
   : '';
 export const msalAuthority = 'https://login.microsoftonline.com/organizations';
 
+function isLoopbackHost(host: string): boolean {
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+}
+
+function isVercelPreviewHost(host: string): boolean {
+  if (!host.endsWith('.vercel.app')) {
+    return false;
+  }
+  const subdomain = host.slice(0, -'.vercel.app'.length);
+  if (subdomain.includes('-git-')) {
+    return true;
+  }
+  // Vercel deployment-specific preview URLs include a generated hash + team/scope suffix
+  // (e.g. tenant-graph-hkesru54g-jorgeasaurus-projects.vercel.app), whereas the stable
+  // production alias is <project>.vercel.app.
+  return /-[a-z0-9]{8,}-[a-z0-9-]+$/i.test(subdomain);
+}
+
 /**
- * Only redirect canonical aliases (e.g. `www.` or `http:` -> `https:`) to `configuredOrigin`.
- * Never redirect preview deployments (`*.vercel.app`) or local dev servers away to production.
+ * Redirect canonical production aliases (`www.`, `http:`, stable `<project>.vercel.app`) and
+ * local loopback aliases (`127.0.0.1` -> `localhost` on the same port) to `configuredOrigin`,
+ * while never bouncing Vercel preview deployments or local dev away to production.
  */
 export function shouldRedirectToConfiguredOrigin(
   currentOrigin: string,
   configuredOrigin: string,
+  deploymentEnv: string | undefined = env.VITE_VERCEL_ENV,
 ): boolean {
   if (!configuredOrigin || !currentOrigin || currentOrigin === configuredOrigin) {
     return false;
@@ -42,22 +62,34 @@ export function shouldRedirectToConfiguredOrigin(
     return false;
   }
 
+  const normalizedEnv = deploymentEnv?.trim().toLowerCase();
+  if (normalizedEnv === 'preview') {
+    return false;
+  }
+
   const currentHost = currentUrl.hostname.toLowerCase();
   const configuredHost = configuredUrl.hostname.toLowerCase();
 
-  if (
-    currentHost === 'localhost' ||
-    currentHost === '127.0.0.1' ||
-    currentHost.endsWith('.vercel.app')
-  ) {
-    return false;
+  if (isLoopbackHost(currentHost)) {
+    return isLoopbackHost(configuredHost) && currentUrl.port === configuredUrl.port;
+  }
+
+  if (normalizedEnv === 'production') {
+    return true;
+  }
+
+  if (currentHost.endsWith('.vercel.app')) {
+    return !isVercelPreviewHost(currentHost);
   }
 
   const stripWww = (host: string) => (host.startsWith('www.') ? host.slice(4) : host);
   return stripWww(currentHost) === stripWww(configuredHost);
 }
 
-export function resolveRuntimeRedirectUri(currentOrigin?: string): string {
+export function resolveRuntimeRedirectUri(
+  currentOrigin?: string,
+  deploymentEnv: string | undefined = env.VITE_VERCEL_ENV,
+): string {
   if (!configuredRedirectUri) {
     return currentOrigin ?? '';
   }
@@ -65,7 +97,7 @@ export function resolveRuntimeRedirectUri(currentOrigin?: string): string {
     currentOrigin &&
     configuredRedirectOrigin &&
     currentOrigin !== configuredRedirectOrigin &&
-    !shouldRedirectToConfiguredOrigin(currentOrigin, configuredRedirectOrigin)
+    !shouldRedirectToConfiguredOrigin(currentOrigin, configuredRedirectOrigin, deploymentEnv)
   ) {
     return currentOrigin;
   }
