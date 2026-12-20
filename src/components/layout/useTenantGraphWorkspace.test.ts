@@ -423,65 +423,102 @@ describe('Claude Fable re-review fixes (H1, H2, M2, M9, M12)', () => {
     expect(matches.map((node) => node.id)).toEqual(['app:kier']);
   });
 
-  it('Bugbot #4: deeper expansion supersedes shallower errors while keeping shallower results mergeable and preserving busyNodeId', async () => {
+  it('Bugbot #4: allows shallower merge before deeper completes, but drops late shallow payload after deeper finishes', async () => {
     const deduper = createExpansionDeduplicator();
     let resolveShallow!: () => void;
     let resolveDeep!: () => void;
-    let shallowCtx: { isCurrent: boolean; isSessionCurrent: boolean } | undefined;
-    let deepCtx: { isCurrent: boolean; isSessionCurrent: boolean } | undefined;
+    let shallowApplied = false;
+    let deepApplied = false;
 
-    const pShallow = deduper.run('user:mark', 1, async ({ isCurrent, isSessionCurrent }) => {
+    const pShallow = deduper.run('user:mark', 1, async ({ markCompleted, shouldApplyResult }) => {
       await new Promise<void>((resolve) => {
         resolveShallow = resolve;
       });
-      shallowCtx = { isCurrent: isCurrent(), isSessionCurrent: isSessionCurrent() };
+      if (shouldApplyResult()) {
+        markCompleted();
+        shallowApplied = true;
+      }
     });
 
-    const pDeep = deduper.run('user:mark', 2, async ({ isCurrent, isSessionCurrent }) => {
+    const pDeep = deduper.run('user:mark', 2, async ({ markCompleted, shouldApplyResult }) => {
       await new Promise<void>((resolve) => {
         resolveDeep = resolve;
       });
-      deepCtx = { isCurrent: isCurrent(), isSessionCurrent: isSessionCurrent() };
+      if (shouldApplyResult()) {
+        markCompleted();
+        deepApplied = true;
+      }
     });
 
+    // Deep completes FIRST -> late shallow MUST be rejected
     resolveDeep();
     await pDeep;
     resolveShallow();
     await pShallow;
 
-    expect(deepCtx).toEqual({ isCurrent: true, isSessionCurrent: true });
-    expect(shallowCtx).toEqual({ isCurrent: false, isSessionCurrent: true });
+    expect(deepApplied).toBe(true);
+    expect(shallowApplied).toBe(false);
 
-    // Reducer merges superseded shallow results with keepBusy=true without clearing busyNodeId or downgrading depth
+    // Conversely, if shallow finishes BEFORE deep completes, shallow IS allowed while preserving busyNodeId
+    const deduper2 = createExpansionDeduplicator();
+    let resolveShallow2!: () => void;
+    let resolveDeep2!: () => void;
+    let shallow2Applied = false;
+    let shallow2KeepBusy = false;
+
+    const pShallow2 = deduper2.run('user:helly', 1, async ({ isCurrent, markCompleted, shouldApplyResult }) => {
+      await new Promise<void>((resolve) => {
+        resolveShallow2 = resolve;
+      });
+      if (shouldApplyResult()) {
+        markCompleted();
+        shallow2Applied = true;
+        shallow2KeepBusy = !isCurrent();
+      }
+    });
+
+    const pDeep2 = deduper2.run('user:helly', 2, async () => {
+      await new Promise<void>((resolve) => {
+        resolveDeep2 = resolve;
+      });
+    });
+
+    resolveShallow2();
+    await pShallow2;
+    resolveDeep2();
+    await pDeep2;
+
+    expect(shallow2Applied).toBe(true);
+    expect(shallow2KeepBusy).toBe(true);
+
+    // Reducer also ignores a late shallow payload once depth 2 is already loaded
     let state = workspaceReducer(initialWorkspaceState(), { type: 'startExpand', nodeId: 'user:mark' });
     state = workspaceReducer(state, {
       type: 'expandLoaded',
       nodeId: 'user:mark',
-      depth: 1,
-      keepBusy: true,
-      result: { graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark' }], edges: [] }, warnings: [] },
-    });
-    expect(state.busyNodeId).toBe('user:mark');
-    expect(state.expandedDepthByNode['user:mark']).toBe(1);
-
-    state = workspaceReducer(state, {
-      type: 'expandLoaded',
-      nodeId: 'user:mark',
       depth: 2,
-      result: { graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark' }], edges: [] }, warnings: [] },
+      result: {
+        graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark Fresh' }], edges: [] },
+        warnings: [],
+      },
     });
     expect(state.busyNodeId).toBeUndefined();
     expect(state.expandedDepthByNode['user:mark']).toBe(2);
 
-    // A late shallower load never downgrades depth 2 -> 1
     state = workspaceReducer(state, {
       type: 'expandLoaded',
       nodeId: 'user:mark',
       depth: 1,
       keepBusy: true,
-      result: { graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark' }], edges: [] }, warnings: [] },
+      result: {
+        graph: { nodes: [{ id: 'user:mark', type: 'user', label: 'Mark Stale' }], edges: [] },
+        warnings: ['stale warning'],
+        permissionError: 'stale error',
+      },
     });
     expect(state.expandedDepthByNode['user:mark']).toBe(2);
+    expect(state.graph.nodes[0]?.label).toBe('Mark Fresh');
+    expect(state.permissionError).toBeUndefined();
   });
 
   it('Bugbot #1: changing or cancelling search clears searching state immediately so it never gets stuck', () => {

@@ -181,22 +181,28 @@ export function workspaceReducer(state: WorkspaceState, action: WorkspaceAction)
       return { ...state, leftDrawerTab: null };
     case 'expandFailed':
       return { ...state, busyNodeId: undefined, error: action.error };
-    case 'expandLoaded':
+    case 'expandLoaded': {
+      const existingDepth = state.expandedDepthByNode[action.nodeId] ?? 0;
+      const nextBusyNodeId = action.keepBusy
+        ? state.busyNodeId
+        : state.busyNodeId === action.nodeId
+          ? undefined
+          : state.busyNodeId;
+      if (existingDepth >= action.depth) {
+        return nextBusyNodeId === state.busyNodeId ? state : { ...state, busyNodeId: nextBusyNodeId };
+      }
       return {
         ...applyResult(state, action.result),
-        busyNodeId: action.keepBusy
-          ? state.busyNodeId
-          : state.busyNodeId === action.nodeId
-            ? undefined
-            : state.busyNodeId,
+        busyNodeId: nextBusyNodeId,
         expandedDepthByNode: shouldMarkExpanded(action.result)
           ? {
               ...state.expandedDepthByNode,
-              [action.nodeId]: Math.max(state.expandedDepthByNode[action.nodeId] ?? 0, action.depth),
+              [action.nodeId]: action.depth,
             }
           : state.expandedDepthByNode,
         lastExpandedNodeId: action.nodeId,
       };
+    }
     case 'focusPathStep': {
       const node = state.graph.nodes.find((candidate) => candidate.id === action.nodeId);
       const history = pushFocusHistory(state, {

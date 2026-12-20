@@ -42,12 +42,14 @@ export function createSearchRequestGate() {
 
 export type ExpansionTaskContext = {
   isCurrent: () => boolean;
-  isSessionCurrent: () => boolean;
+  shouldApplyResult: () => boolean;
+  markCompleted: () => void;
 };
 
 export function createExpansionDeduplicator() {
   const inFlight = new Map<string, { depth: number; promise: Promise<void>; requestId: number }>();
   const latestRequestByNode = new Map<string, number>();
+  const completedDepthByNode = new Map<string, number>();
   let nextRequestId = 0;
   let sessionVersion = 0;
 
@@ -55,6 +57,7 @@ export function createExpansionDeduplicator() {
     clear() {
       inFlight.clear();
       latestRequestByNode.clear();
+      completedDepthByNode.clear();
       nextRequestId += 1;
       sessionVersion += 1;
     },
@@ -73,8 +76,16 @@ export function createExpansionDeduplicator() {
       latestRequestByNode.set(nodeId, requestId);
       const isSessionCurrent = () => sessionVersion === capturedSession;
       const isCurrent = () => isSessionCurrent() && latestRequestByNode.get(nodeId) === requestId;
+      const shouldApplyResult = () =>
+        isSessionCurrent() && (completedDepthByNode.get(nodeId) ?? 0) < depth;
+      const markCompleted = () => {
+        if (!isSessionCurrent()) {
+          return;
+        }
+        completedDepthByNode.set(nodeId, Math.max(completedDepthByNode.get(nodeId) ?? 0, depth));
+      };
 
-      const promise = task({ isCurrent, isSessionCurrent }).finally(() => {
+      const promise = task({ isCurrent, markCompleted, shouldApplyResult }).finally(() => {
         if (inFlight.get(nodeId)?.requestId === requestId) {
           inFlight.delete(nodeId);
         }
@@ -187,16 +198,23 @@ export function useTenantGraphWorkspace(client: GraphClient) {
         return;
       }
 
-      return expansionDeduper.run(node.id, targetDepth, async ({ isCurrent, isSessionCurrent }) => {
+      return expansionDeduper.run(node.id, targetDepth, async ({ isCurrent, markCompleted, shouldApplyResult }) => {
         dispatch({ type: 'startExpand', nodeId: node.id });
 
         try {
           const result = await expandTenantNode(client, node, targetDepth);
-          if (!isSessionCurrent()) {
+          if (!shouldApplyResult()) {
             return;
           }
-          // Merge successful results even if a deeper request superseded this one,
-          // while preserving busyNodeId until the newer deeper request completes.
+          if (
+            result.graph.nodes.length > 0 ||
+            result.graph.edges.length > 0 ||
+            result.warnings.length === 0
+          ) {
+            markCompleted();
+          }
+          // Merge successful results only when no equal-or-deeper expansion has already completed,
+          // preserving busyNodeId if a newer deeper request is still in-flight.
           dispatch({
             type: 'expandLoaded',
             nodeId: node.id,
