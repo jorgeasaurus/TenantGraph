@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Info } from 'lucide-react';
 import type { GraphClient } from '../../graph/client';
+import { QuickStartBar, type QuickStartScenarioId } from '../demo/QuickStartBar';
 import { SampleTenantGuide } from '../demo/SampleTenantGuide';
 import { InspectorDrawer } from '../details/InspectorDrawer';
 import { GraphOverlays } from '../graph/GraphOverlays';
@@ -27,6 +28,7 @@ type ToastMessage = {
 export function AppShell({ accountName, client, isSampleTenant = false, onSignOut }: AppShellProps) {
   const canvasRef = useRef<TenantGraphCanvasHandle>(null);
   const [sampleGuideOpen, setSampleGuideOpen] = useState(false);
+  const [quickStartDismissed, setQuickStartDismissed] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | undefined>(undefined);
   const { actions, derived, state } = useTenantGraphWorkspace(client);
@@ -80,12 +82,71 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
   );
 
   const copyEvidence = useCallback(() => {
-    void copyToClipboard(derived.investigationSummary, 'Investigation evidence');
+    void copyToClipboard(derived.investigationSummary, 'Investigation evidence (Markdown)');
   }, [copyToClipboard, derived.investigationSummary]);
 
+  const copyEvidenceJson = useCallback(() => {
+    void copyToClipboard(derived.investigationSummaryJson, 'Investigation evidence (JSON)');
+  }, [copyToClipboard, derived.investigationSummaryJson]);
+
   const copyTenantEvidence = useCallback(() => {
-    void copyToClipboard(derived.tenantInvestigationSummary, 'Tenant hygiene evidence');
+    void copyToClipboard(derived.tenantInvestigationSummary, 'Tenant hygiene evidence (Markdown)');
   }, [copyToClipboard, derived.tenantInvestigationSummary]);
+
+  const copyTenantEvidenceJson = useCallback(() => {
+    void copyToClipboard(derived.tenantInvestigationSummaryJson, 'Tenant hygiene evidence (JSON)');
+  }, [copyToClipboard, derived.tenantInvestigationSummaryJson]);
+
+  const runQuickStartScenario = useCallback(
+    (scenario: QuickStartScenarioId) => {
+      setQuickStartDismissed(true);
+
+      if (scenario === 'broadAssignments') {
+        const targetNode =
+          state.graph.nodes.find((node) => /kier keeper/i.test(node.label)) ??
+          state.graph.nodes.find((node) => node.type === 'group' && /all users|all devices/i.test(node.label)) ??
+          state.graph.nodes.find((node) => node.type === 'app') ??
+          state.graph.nodes[0];
+
+        if (targetNode) {
+          actions.selectNode(targetNode.id, { openInspector: true, tab: 'overview', expandDepth: 2 });
+        } else {
+          actions.setViewMode('hygiene');
+        }
+        return;
+      }
+
+      if (scenario === 'blockedSignIn') {
+        const userNode =
+          state.graph.nodes.find((node) => node.type === 'user' && /mark/i.test(node.label)) ??
+          state.graph.nodes.find((node) => node.type === 'user') ??
+          state.graph.nodes[0];
+
+        actions.setViewMode('flow');
+        if (userNode) {
+          actions.selectNode(userNode.id, { openInspector: true, tab: 'signins' });
+        } else {
+          actions.openInspector('signins');
+        }
+        return;
+      }
+
+      // tracePolicyPath
+      const sourceNode =
+        state.graph.nodes.find((node) => node.type === 'user' && /mark/i.test(node.label)) ??
+        state.graph.nodes.find((node) => node.type === 'user') ??
+        state.graph.nodes[0];
+
+      actions.setDepth(2);
+      actions.setViewMode('flow');
+      if (sourceNode) {
+        actions.selectNode(sourceNode.id, { openInspector: true, tab: 'path', expandDepth: 2 });
+      } else {
+        actions.openInspector('path');
+      }
+    },
+    [actions, state.graph.nodes],
+  );
 
   const resetGraph = useCallback(() => {
     void actions.loadGraph().finally(() => {
@@ -321,6 +382,13 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             onResetView={() => canvasRef.current?.resetView()}
             onToggleLegend={actions.toggleLegend}
           />
+          {isSampleTenant && (
+            <QuickStartBar
+              visible={!quickStartDismissed && !state.loading && !state.inspectorOpen && !state.leftDrawerTab}
+              onDismiss={() => setQuickStartDismissed(true)}
+              onRunScenario={runQuickStartScenario}
+            />
+          )}
           {state.loading && (
             <div className="loading-state" role="status">
               {state.loading}
@@ -342,6 +410,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
           onApplyLens={actions.applyQuickLens}
           onClose={actions.closeLeftDrawer}
           onCopyTenantEvidence={copyTenantEvidence}
+          onCopyTenantEvidenceJson={copyTenantEvidenceJson}
           onResetFilters={actions.resetFilters}
           onSelectCluster={actions.selectCluster}
           onSelectFindingNode={(nodeId) => actions.selectNode(nodeId, { openInspector: true, tab: 'overview' })}
@@ -376,6 +445,7 @@ export function AppShell({ accountName, client, isSampleTenant = false, onSignOu
             onClearPath={actions.clearPath}
             onClose={actions.closeInspector}
             onCopyEvidence={copyEvidence}
+            onCopyEvidenceJson={copyEvidenceJson}
             onCopyText={(value, label) => void copyToClipboard(value, label)}
             onExpand={() => derived.selectedNode && void actions.expandNode(derived.selectedNode)}
             onFocusPathStep={actions.focusPathStep}

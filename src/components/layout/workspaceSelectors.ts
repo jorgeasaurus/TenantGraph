@@ -9,7 +9,12 @@ import {
   searchLocalNodes,
   summarizeNodeImpact,
 } from '../../utils/graphUtils';
-import { analyzeAdminImpact, investigationSummaryText } from '../../utils/adminInsights';
+import {
+  analyzeAdminImpact,
+  investigationSummaryJson,
+  investigationSummaryText,
+  type EvidenceContext,
+} from '../../utils/adminInsights';
 import {
   explainReadablePath,
   readablePathCandidates as buildReadablePathCandidates,
@@ -40,6 +45,7 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
   const resolvedPathTargetId = readablePathTargetCandidates.some((candidate) => candidate.id === state.pathTargetId)
     ? state.pathTargetId
     : readablePathTargetCandidates[0]?.id;
+  const readablePath = explainReadablePath(visibleGraph, pathSourceNode?.id, resolvedPathTargetId);
   const localResults = searchLocalNodes(state.graph, state.searchTerm).filter((node) => visibleTypes.has(node.type));
   const filteredRemoteResults = filterNodesByVisibleTypes(state.remoteResults, visibleTypes);
   const searchResults = prioritizeSearchResults(
@@ -54,13 +60,19 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
   const activeFilterCount =
     disabledTypeCount + disabledRelationshipCount + (state.focusDepth > 0 ? 1 : 0) + (state.focusedZoneId ? 1 : 0);
 
-  const criticalCount = tenantHygiene.findings.filter((f) => f.severity === 'critical').length;
-  const warningCount = tenantHygiene.findings.filter((f) => f.severity === 'warning').length;
-
   const canGoBack = state.focusHistoryIndex > 0;
   const canGoForward = state.focusHistoryIndex >= 0 && state.focusHistoryIndex < state.focusHistory.length - 1;
   const breadcrumbs = state.focusHistory.slice(0, state.focusHistoryIndex + 1).slice(-4);
   const breadcrumbStartIndex = Math.max(0, state.focusHistoryIndex + 1 - breadcrumbs.length);
+
+  const evidenceContext: EvidenceContext = readablePath
+    ? {
+        tracedPathSummary: readablePath.summary,
+        tracedPathSteps: readablePath.steps.map(
+          (step) => `${step.from.label} --(${step.relationship.label})--> ${step.to.label}`,
+        ),
+      }
+    : {};
 
   return {
     activeFilterCount,
@@ -73,14 +85,19 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
     disabledTypeCount,
     graphLimitResult,
     hygieneCounts: {
-      critical: criticalCount,
-      total: tenantHygiene.findings.length,
-      warning: warningCount,
+      critical: tenantHygiene.severityCounts.critical,
+      info: tenantHygiene.severityCounts.info,
+      total:
+        tenantHygiene.severityCounts.critical +
+        tenantHygiene.severityCounts.warning +
+        tenantHygiene.severityCounts.info,
+      warning: tenantHygiene.severityCounts.warning,
     },
-    investigationSummary: investigationSummaryText(state.graph, selectedNode, adminImpact),
+    investigationSummary: investigationSummaryText(state.graph, selectedNode, adminImpact, evidenceContext),
+    investigationSummaryJson: investigationSummaryJson(state.graph, selectedNode, adminImpact, evidenceContext),
     pathSourceNode,
     readableClusterSummaries: summarizeReadableClusters(visibleGraph),
-    readablePath: explainReadablePath(visibleGraph, pathSourceNode?.id, resolvedPathTargetId),
+    readablePath,
     readablePathTargetCandidates,
     resolvedPathTargetId,
     searchResults,
@@ -95,6 +112,7 @@ export function selectWorkspaceDerived(state: WorkspaceState) {
     selectedReadableSummary: summarizeReadableNode(state.graph, selectedNode),
     tenantHygiene,
     tenantInvestigationSummary: investigationSummaryText(state.graph, undefined, tenantHygiene),
+    tenantInvestigationSummaryJson: investigationSummaryJson(state.graph, undefined, tenantHygiene),
     uncappedVisibleGraph,
     visibleGraph,
     visibleRelationships,

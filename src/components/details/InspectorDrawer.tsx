@@ -2,6 +2,7 @@ import {
   Check,
   ChevronRight,
   Clipboard,
+  Code2,
   Copy,
   ExternalLink,
   GitBranch,
@@ -17,7 +18,12 @@ import type { GraphClient } from '../../graph/client';
 import type { ConditionalAccessPolicyGraphFilter } from '../../graph/signInLogs';
 import type { SignInEvent } from '../../models/signInLog';
 import type { TenantEdge, TenantGraph, TenantNode, TenantRelationshipType } from '../../models/tenantGraph';
-import type { AdminFinding, AdminImpactAnalysis } from '../../utils/adminInsights';
+import {
+  readEdgeSemanticMetadata,
+  recentChangeWindowDays,
+  type AdminFinding,
+  type AdminImpactAnalysis,
+} from '../../utils/adminInsights';
 import {
   nodeApiId,
   nodeColors,
@@ -56,6 +62,7 @@ type InspectorDrawerProps = {
   onClearPath: () => void;
   onClose: () => void;
   onCopyEvidence: () => void;
+  onCopyEvidenceJson?: () => void;
   onCopyText: (value: string, label: string) => void;
   onExpand: () => void;
   onFocusPathStep: (nodeId: string) => void;
@@ -98,6 +105,7 @@ export function InspectorDrawer({
   onClearPath,
   onClose,
   onCopyEvidence,
+  onCopyEvidenceJson,
   onCopyText,
   onExpand,
   onFocusPathStep,
@@ -164,6 +172,18 @@ export function InspectorDrawer({
   const triggerEvidenceCopy = () => {
     onCopyEvidence();
     setRecentCopyKey('evidence');
+    if (copyTimerRef.current !== undefined) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setRecentCopyKey(null);
+      copyTimerRef.current = undefined;
+    }, 1800);
+  };
+
+  const triggerEvidenceJsonCopy = () => {
+    onCopyEvidenceJson?.();
+    setRecentCopyKey('evidence-json');
     if (copyTimerRef.current !== undefined) {
       window.clearTimeout(copyTimerRef.current);
     }
@@ -345,6 +365,17 @@ export function InspectorDrawer({
                 <ShieldCheck size={14} aria-hidden="true" />
                 Blast radius &amp; hygiene
               </h3>
+              <div className="severity-strip" aria-label="Severity signal counts">
+                <span className="severity-pill critical">
+                  <strong>{adminImpact.severityCounts.critical}</strong> critical
+                </span>
+                <span className="severity-pill warning">
+                  <strong>{adminImpact.severityCounts.warning}</strong> warning
+                </span>
+                <span className="severity-pill info">
+                  <strong>{adminImpact.severityCounts.info}</strong> info
+                </span>
+              </div>
               <p>{adminImpact.summary}</p>
               <div className="blast-radius-grid" aria-label="Loaded blast radius">
                 <BlastCell label="users" value={adminImpact.blastRadius.users} />
@@ -355,6 +386,28 @@ export function InspectorDrawer({
                 <BlastCell label="filters" value={adminImpact.blastRadius.filters} />
                 <BlastCell label="scope tags" value={adminImpact.blastRadius.scopeTags} />
               </div>
+
+              {(adminImpact.exclusions.excludedTargets.length > 0 ||
+                adminImpact.exclusions.filterInclusions.length > 0 ||
+                adminImpact.exclusions.filterExclusions.length > 0) && (
+                <div className="semantic-exclusion-strip" aria-label="Exclusions and assignment filters">
+                  {adminImpact.exclusions.excludedTargets.map((targetLabel) => (
+                    <span key={`excl:${targetLabel}`} className="semantic-edge-badge exclude">
+                      ⊘ Excludes {targetLabel}
+                    </span>
+                  ))}
+                  {adminImpact.exclusions.filterInclusions.map((filterLabel) => (
+                    <span key={`f-inc:${filterLabel}`} className="semantic-edge-badge filter-include">
+                      + Filter include: {filterLabel}
+                    </span>
+                  ))}
+                  {adminImpact.exclusions.filterExclusions.map((filterLabel) => (
+                    <span key={`f-exc:${filterLabel}`} className="semantic-edge-badge filter-exclude">
+                      − Filter exclude: {filterLabel}
+                    </span>
+                  ))}
+                </div>
+              )}
 
               {impactMetrics.length > 0 && (
                 <div className="direct-impact-strip" aria-label="Direct connections">
@@ -375,14 +428,14 @@ export function InspectorDrawer({
 
               {adminImpact.recentChanges.length > 0 && (
                 <ClickableFindings
-                  title="Recent changes"
+                  title={`Recent changes (${recentChangeWindowDays}d)`}
                   findings={adminImpact.recentChanges}
                   emptyText="No recent change signals."
                   onSelectNode={onSelectNode}
                 />
               )}
 
-              <div className="admin-action-row">
+              <div className="admin-action-row evidence-copy-row">
                 <button className="secondary-action compact-action" type="button" onClick={triggerEvidenceCopy}>
                   {recentCopyKey === 'evidence' ? (
                     <Check size={15} aria-hidden="true" />
@@ -391,6 +444,21 @@ export function InspectorDrawer({
                   )}
                   {recentCopyKey === 'evidence' ? 'Evidence Copied' : 'Copy Evidence'}
                 </button>
+                {onCopyEvidenceJson && (
+                  <button
+                    className="secondary-action compact-action json-copy-btn"
+                    type="button"
+                    aria-label="Copy investigation evidence as JSON"
+                    onClick={triggerEvidenceJsonCopy}
+                  >
+                    {recentCopyKey === 'evidence-json' ? (
+                      <Check size={15} aria-hidden="true" />
+                    ) : (
+                      <Code2 size={15} aria-hidden="true" />
+                    )}
+                    {recentCopyKey === 'evidence-json' ? 'JSON Copied' : 'Copy JSON'}
+                  </button>
+                )}
               </div>
             </section>
 
@@ -708,12 +776,18 @@ function RelationshipList({
               const sourceNode = graph.nodes.find((node) => node.id === candidate.source);
               const targetNode = graph.nodes.find((node) => node.id === candidate.target);
               const readableRelationship = describeReadableRelationship(candidate, sourceNode, targetNode);
+              const semanticBadge = edgeSemanticBadge(candidate);
 
               return (
                 <button key={candidate.id} type="button" onClick={() => onSelectNode(other.id)}>
                   <NodeDot node={other} />
                   <span>
-                    <strong>{other.label}</strong>
+                    <span className="edge-item-title-row">
+                      <strong>{other.label}</strong>
+                      {semanticBadge && (
+                        <span className={`semantic-edge-badge ${semanticBadge.tone}`}>{semanticBadge.label}</span>
+                      )}
+                    </span>
                     <small>{readableRelationship.sentence}</small>
                   </span>
                 </button>
@@ -767,4 +841,31 @@ function NodeDot({ node }: { node: TenantNode }) {
 
 function openAdminCenter(target: 'entra' | 'intune', node: TenantNode): void {
   window.open(target === 'intune' ? intuneUrlForNode(node) : entraUrlForNode(node), '_blank', 'noopener,noreferrer');
+}
+
+function edgeSemanticBadge(edge: TenantEdge): { label: string; tone: string } | undefined {
+  const meta = readEdgeSemanticMetadata(edge);
+  const isExcludeLabel = typeof edge.label === 'string' && /exclude/i.test(edge.label);
+
+  if (edge.type === 'target' && (meta.targetMode === 'exclude' || isExcludeLabel)) {
+    return { label: '⊘ Excludes', tone: 'exclude' };
+  }
+  if (edge.type === 'filteredBy') {
+    if (meta.filterMode === 'exclude' || isExcludeLabel) {
+      return { label: '− Filter exclude', tone: 'filter-exclude' };
+    }
+    if (meta.filterMode === 'include') {
+      return { label: '+ Filter include', tone: 'filter-include' };
+    }
+  }
+  if (edge.type === 'blockedBy') {
+    return { label: '✕ Blocked', tone: 'exclude' };
+  }
+  if (edge.type === 'grantedBy') {
+    return { label: '✓ Granted', tone: 'filter-include' };
+  }
+  if (meta.caVerdict === 'reportOnlyFailure') {
+    return { label: '◆ Report-only fail', tone: 'report-only' };
+  }
+  return undefined;
 }

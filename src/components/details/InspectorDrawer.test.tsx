@@ -30,13 +30,18 @@ describe('InspectorDrawer deep links and tabs', () => {
     expect(intuneUrlForNode(device)).not.toBe(intuneUrlForNode(app));
   });
 
-  it('renders unified 4-tab drawer with clickable findings and Copy Evidence action', () => {
+  it('renders unified 4-tab drawer with severity counts, exclusions, clickable findings, and Markdown/JSON copy', () => {
     const node: TenantNode = { id: 'app:kier', type: 'app', label: 'Kier Keeper', subtitle: 'iOS app' };
     const html = renderToStaticMarkup(
       <InspectorDrawer
         activeTab="overview"
         adminImpact={{
           blastRadius: { users: 5, devices: 3, groups: 1, apps: 1, policies: 2, filters: 1, scopeTags: 1 },
+          exclusions: {
+            excludedTargets: ['Executive Bypass'],
+            filterInclusions: ['Corporate iOS'],
+            filterExclusions: [],
+          },
           findings: [
             {
               id: 'f1',
@@ -47,6 +52,7 @@ describe('InspectorDrawer deep links and tabs', () => {
             },
           ],
           recentChanges: [],
+          severityCounts: { critical: 0, warning: 1, info: 0 },
           summary: 'Kier Keeper touches 5 users.',
         }}
         busy={false}
@@ -60,6 +66,7 @@ describe('InspectorDrawer deep links and tabs', () => {
         onClearPath={() => undefined}
         onClose={() => undefined}
         onCopyEvidence={() => undefined}
+        onCopyEvidenceJson={() => undefined}
         onCopyText={() => undefined}
         onExpand={() => undefined}
         onFocusPathStep={() => undefined}
@@ -77,7 +84,10 @@ describe('InspectorDrawer deep links and tabs', () => {
     expect(html).toContain('Path');
     expect(html).toContain('Sign-ins');
     expect(html).toContain('scope tags');
+    expect(html).toContain('⊘ Excludes Executive Bypass');
+    expect(html).toContain('+ Filter include: Corporate iOS');
     expect(html).toContain('admin-finding clickable warning');
     expect(html).toContain('Copy Evidence');
+    expect(html).toContain('Copy JSON');
   });
 });

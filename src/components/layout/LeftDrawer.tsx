@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ChevronRight,
   Clipboard,
+  Code2,
   Filter,
   RotateCcw,
   ShieldAlert,
@@ -15,7 +16,7 @@ import {
   type TenantNodeType,
   type TenantRelationshipType,
 } from '../../models/tenantGraph';
-import type { AdminFinding, AdminImpactAnalysis } from '../../utils/adminInsights';
+import { recentChangeWindowDays, type AdminFinding, type AdminImpactAnalysis } from '../../utils/adminInsights';
 import { nodeColors } from '../../utils/graphUtils';
 import type { ReadableClusterSummary } from '../../utils/readableGraph';
 import { sidebarTypeSections } from '../../utils/graphZones';
@@ -36,6 +37,7 @@ type LeftDrawerProps = {
   onApplyLens: (lens: QuickLensId) => void;
   onClose: () => void;
   onCopyTenantEvidence: () => void;
+  onCopyTenantEvidenceJson?: () => void;
   onResetFilters: () => void;
   onSelectCluster: (zoneId: string) => void;
   onSelectFindingNode: (nodeId: string) => void;
@@ -60,6 +62,7 @@ export function LeftDrawer({
   onApplyLens,
   onClose,
   onCopyTenantEvidence,
+  onCopyTenantEvidenceJson,
   onResetFilters,
   onSelectCluster,
   onSelectFindingNode,
@@ -128,6 +131,17 @@ export function LeftDrawer({
 
             <section className="drawer-card admin-impact-panel" aria-label="Tenant hygiene summary">
               <h2>Tenant posture</h2>
+              <div className="severity-strip" aria-label="Tenant severity signal counts">
+                <span className="severity-pill critical">
+                  <strong>{tenantHygiene.severityCounts.critical}</strong> critical
+                </span>
+                <span className="severity-pill warning">
+                  <strong>{tenantHygiene.severityCounts.warning}</strong> warning
+                </span>
+                <span className="severity-pill info">
+                  <strong>{tenantHygiene.severityCounts.info}</strong> info
+                </span>
+              </div>
               <p>{tenantHygiene.summary}</p>
               <div className="blast-radius-grid" aria-label="Loaded tenant scope">
                 <MetricCell label="users" value={tenantHygiene.blastRadius.users} />
@@ -136,15 +150,29 @@ export function LeftDrawer({
                 <MetricCell label="apps" value={tenantHygiene.blastRadius.apps} />
                 <MetricCell label="policies" value={tenantHygiene.blastRadius.policies} />
                 <MetricCell label="filters" value={tenantHygiene.blastRadius.filters} />
+                <MetricCell label="scope tags" value={tenantHygiene.blastRadius.scopeTags} />
               </div>
-              <button
-                type="button"
-                className="secondary-action compact-action"
-                onClick={onCopyTenantEvidence}
-              >
-                <Clipboard size={15} aria-hidden="true" />
-                Copy Evidence
-              </button>
+              <div className="admin-action-row evidence-copy-row">
+                <button
+                  type="button"
+                  className="secondary-action compact-action"
+                  onClick={onCopyTenantEvidence}
+                >
+                  <Clipboard size={15} aria-hidden="true" />
+                  Copy Evidence
+                </button>
+                {onCopyTenantEvidenceJson && (
+                  <button
+                    type="button"
+                    className="secondary-action compact-action json-copy-btn"
+                    aria-label="Copy tenant hygiene evidence as JSON"
+                    onClick={onCopyTenantEvidenceJson}
+                  >
+                    <Code2 size={15} aria-hidden="true" />
+                    Copy JSON
+                  </button>
+                )}
+              </div>
             </section>
 
             <section className="drawer-card" aria-label="Clickable review signals">
@@ -157,7 +185,7 @@ export function LeftDrawer({
             </section>
 
             <section className="drawer-card" aria-label="Recent changes">
-              <h2>Recent changes</h2>
+              <h2>Recent changes ({recentChangeWindowDays}d)</h2>
               <FindingButtonList
                 findings={tenantHygiene.recentChanges}
                 emptyText="No recent change signals in the loaded graph."

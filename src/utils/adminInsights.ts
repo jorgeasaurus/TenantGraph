@@ -1,4 +1,4 @@
-import type { TenantGraph, TenantNode, TenantNodeType } from '../models/tenantGraph';
+import type { TenantEdge, TenantGraph, TenantNode, TenantNodeType } from '../models/tenantGraph';
 import { metadataText, relatedEdges } from './graphUtils';
 import { policyNodeTypes } from './typePresentation';
 
@@ -12,6 +12,32 @@ export type AdminFinding = {
   nodeId?: string;
 };
 
+export type SeverityCounts = {
+  critical: number;
+  warning: number;
+  info: number;
+};
+
+export type EdgeSemanticMetadata = {
+  targetMode?: 'include' | 'exclude' | string;
+  filterMode?: 'include' | 'exclude' | string;
+  caVerdict?: string;
+};
+
+export type ExclusionSummary = {
+  excludedTargets: string[];
+  filterInclusions: string[];
+  filterExclusions: string[];
+};
+
+export type EvidenceContext = {
+  generatedAt?: string;
+  tracedPathSummary?: string;
+  tracedPathSteps?: string[];
+  signInVerdict?: string;
+  correlationId?: string;
+};
+
 export type AdminImpactAnalysis = {
   blastRadius: {
     apps: number;
@@ -22,10 +48,14 @@ export type AdminImpactAnalysis = {
     scopeTags: number;
     users: number;
   };
+  exclusions: ExclusionSummary;
   findings: AdminFinding[];
   recentChanges: AdminFinding[];
+  severityCounts: SeverityCounts;
   summary: string;
 };
+
+export const recentChangeWindowDays = 30;
 
 const policyTypes = new Set<TenantNodeType>(policyNodeTypes);
 const recentChangeDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -43,19 +73,28 @@ const impactNodeTypes = new Set<TenantNodeType>([
   'user',
 ]);
 
+export function readEdgeSemanticMetadata(edge: TenantEdge): EdgeSemanticMetadata {
+  const maybeMetadata = (edge as TenantEdge & { metadata?: EdgeSemanticMetadata }).metadata;
+  return maybeMetadata ?? {};
+}
+
 export function analyzeAdminImpact(graph: TenantGraph, selectedNode: TenantNode | undefined): AdminImpactAnalysis {
   const reviewGraph = selectedNode ? neighborhoodGraph(graph, selectedNode.id, 3) : graph;
-  const findings = selectedNode
+  const allFindings = selectedNode
     ? selectedNodeFindings(graph, selectedNode, reviewGraph)
     : tenantFindings(reviewGraph);
   const recentChanges = recentChangeFindings(reviewGraph.nodes);
   const blastRadius = blastRadiusForNodes(reviewGraph.nodes);
+  const exclusions = summarizeExclusions(reviewGraph);
+  const severityCounts = countBySeverity(allFindings);
 
   return {
     blastRadius,
-    findings: findings.slice(0, 8),
+    exclusions,
+    findings: allFindings.slice(0, 8),
     recentChanges: recentChanges.slice(0, 5),
-    summary: summaryFor(selectedNode, blastRadius, findings.length),
+    severityCounts,
+    summary: summaryFor(selectedNode, blastRadius, allFindings.length),
   };
 }
 
@@ -63,22 +102,164 @@ export function investigationSummaryText(
   graph: TenantGraph,
   selectedNode: TenantNode | undefined,
   analysis: AdminImpactAnalysis,
+  context?: EvidenceContext,
 ): string {
+  const generatedAt = context?.generatedAt ?? new Date().toISOString();
   const subject = selectedNode ? `${selectedNode.label} (${selectedNode.type})` : 'Current Tenant Graph view';
   const relationshipCount = selectedNode ? relatedEdges(graph, selectedNode.id).length : graph.edges.length;
+  const signInVerdict =
+    context?.signInVerdict ??
+    (selectedNode?.type === 'signInEvent'
+      ? [metadataText(selectedNode, 'result'), metadataText(selectedNode, 'ca')].filter(Boolean).join(' / ')
+      : undefined);
+  const correlationId =
+    context?.correlationId ??
+    (selectedNode ? metadataText(selectedNode, 'correlationId') : undefined);
+
   const lines = [
-    `Tenant Graph investigation: ${subject}`,
-    `Relationships reviewed: ${relationshipCount}`,
+    `# Tenant Graph investigation: ${subject}`,
+    `- Generated: ${generatedAt}`,
+    `- Relationships reviewed: ${relationshipCount}`,
+    `- Severity signals: ${analysis.severityCounts.critical} critical, ${analysis.severityCounts.warning} warning, ${analysis.severityCounts.info} info`,
+    '',
     `Blast radius: ${analysis.blastRadius.users} users, ${analysis.blastRadius.devices} devices, ${analysis.blastRadius.groups} groups, ${analysis.blastRadius.apps} apps, ${analysis.blastRadius.policies} policies, ${analysis.blastRadius.filters} filters, ${analysis.blastRadius.scopeTags} scope tags.`,
     '',
-    'Findings:',
-    ...listOrNone(analysis.findings.map((finding) => `- [${finding.severity}] ${finding.title}: ${finding.detail}`)),
-    '',
-    'Recent change signals:',
-    ...listOrNone(analysis.recentChanges.map((finding) => `- ${finding.title}: ${finding.detail}`)),
+    '| Users | Devices | Groups | Apps | Policies | Filters | Scope Tags |',
+    '| ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    `| ${analysis.blastRadius.users} | ${analysis.blastRadius.devices} | ${analysis.blastRadius.groups} | ${analysis.blastRadius.apps} | ${analysis.blastRadius.policies} | ${analysis.blastRadius.filters} | ${analysis.blastRadius.scopeTags} |`,
   ];
 
+  if (
+    analysis.exclusions.excludedTargets.length > 0 ||
+    analysis.exclusions.filterInclusions.length > 0 ||
+    analysis.exclusions.filterExclusions.length > 0
+  ) {
+    lines.push('', '## Exclusions & Assignment Filters');
+    if (analysis.exclusions.excludedTargets.length > 0) {
+      lines.push(`- Excluded targets: ${analysis.exclusions.excludedTargets.join(', ')}`);
+    }
+    if (analysis.exclusions.filterInclusions.length > 0) {
+      lines.push(`- Filter include rules: ${analysis.exclusions.filterInclusions.join(', ')}`);
+    }
+    if (analysis.exclusions.filterExclusions.length > 0) {
+      lines.push(`- Filter exclude rules: ${analysis.exclusions.filterExclusions.join(', ')}`);
+    }
+  }
+
+  if (signInVerdict || correlationId) {
+    lines.push('', '## Conditional Access & Sign-In Verdict');
+    if (signInVerdict) {
+      lines.push(`- Verdict: ${signInVerdict}`);
+    }
+    if (correlationId) {
+      lines.push(`- Correlation ID: \`${correlationId}\``);
+    }
+  }
+
+  if (context?.tracedPathSummary) {
+    lines.push('', '## Traced Path', context.tracedPathSummary);
+    if (context.tracedPathSteps?.length) {
+      for (const [index, step] of context.tracedPathSteps.entries()) {
+        lines.push(`${index + 1}. ${step}`);
+      }
+    }
+  }
+
+  lines.push(
+    '',
+    '## Findings',
+    ...listOrNone(analysis.findings.map((finding) => `- [${finding.severity}] ${finding.title}: ${finding.detail}`)),
+    '',
+    `## Recent Change Signals (${recentChangeWindowDays}d)`,
+    ...listOrNone(analysis.recentChanges.map((finding) => `- ${finding.title}: ${finding.detail}`)),
+  );
+
   return lines.join('\n');
+}
+
+export function investigationSummaryJson(
+  graph: TenantGraph,
+  selectedNode: TenantNode | undefined,
+  analysis: AdminImpactAnalysis,
+  context?: EvidenceContext,
+): string {
+  const generatedAt = context?.generatedAt ?? new Date().toISOString();
+  const relationshipCount = selectedNode ? relatedEdges(graph, selectedNode.id).length : graph.edges.length;
+  const signInVerdict =
+    context?.signInVerdict ??
+    (selectedNode?.type === 'signInEvent'
+      ? [metadataText(selectedNode, 'result'), metadataText(selectedNode, 'ca')].filter(Boolean).join(' / ')
+      : undefined);
+  const correlationId =
+    context?.correlationId ??
+    (selectedNode ? metadataText(selectedNode, 'correlationId') : undefined);
+
+  return JSON.stringify(
+    {
+      schemaVersion: '1.0',
+      generatedAt,
+      recentChangeWindowDays,
+      subject: selectedNode
+        ? { id: selectedNode.id, type: selectedNode.type, label: selectedNode.label }
+        : { id: null, type: 'tenantView', label: 'Current Tenant Graph view' },
+      relationshipsReviewed: relationshipCount,
+      severityCounts: analysis.severityCounts,
+      blastRadius: analysis.blastRadius,
+      exclusions: analysis.exclusions,
+      signInVerdict: signInVerdict ?? null,
+      correlationId: correlationId ?? null,
+      tracedPath: context?.tracedPathSummary
+        ? { summary: context.tracedPathSummary, steps: context.tracedPathSteps ?? [] }
+        : null,
+      findings: analysis.findings,
+      recentChanges: analysis.recentChanges,
+    },
+    null,
+    2,
+  );
+}
+
+function summarizeExclusions(graph: TenantGraph): ExclusionSummary {
+  const nodes = new Map(graph.nodes.map((node) => [node.id, node]));
+  const excludedTargets = new Set<string>();
+  const filterInclusions = new Set<string>();
+  const filterExclusions = new Set<string>();
+
+  for (const edge of graph.edges) {
+    const meta = readEdgeSemanticMetadata(edge);
+    const targetLabel = nodes.get(edge.target)?.label ?? edge.target;
+    const isExcludeLabel = typeof edge.label === 'string' && /exclude/i.test(edge.label);
+
+    if (edge.type === 'target' && (meta.targetMode === 'exclude' || isExcludeLabel)) {
+      excludedTargets.add(targetLabel);
+    }
+
+    if (edge.type === 'filteredBy') {
+      if (meta.filterMode === 'exclude' || isExcludeLabel) {
+        filterExclusions.add(targetLabel);
+      } else if (meta.filterMode === 'include') {
+        filterInclusions.add(targetLabel);
+      }
+    }
+  }
+
+  return {
+    excludedTargets: [...excludedTargets],
+    filterInclusions: [...filterInclusions],
+    filterExclusions: [...filterExclusions],
+  };
+}
+
+function countBySeverity(findings: AdminFinding[]): SeverityCounts {
+  let critical = 0;
+  let warning = 0;
+  let info = 0;
+  for (const finding of findings) {
+    if (finding.severity === 'critical') critical += 1;
+    else if (finding.severity === 'warning') warning += 1;
+    else info += 1;
+  }
+  return { critical, warning, info };
 }
 
 function selectedNodeFindings(graph: TenantGraph, node: TenantNode, reviewGraph: TenantGraph): AdminFinding[] {
@@ -288,7 +469,7 @@ function isRecentDate(value: string): boolean {
   }
 
   const days = Math.abs(Date.now() - timestamp) / 86_400_000;
-  return days <= 60;
+  return days <= recentChangeWindowDays;
 }
 
 function formatDate(value: string): string {
