@@ -5,14 +5,16 @@ import {
   FileCheck2,
   Filter,
   Info,
-  Layers,
   Maximize2,
+  Minus,
   Monitor,
   Network,
+  Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Shuffle,
   Smartphone,
   Tag,
   Users,
@@ -32,21 +34,22 @@ type GraphOverlaysProps = {
   legendOpen: boolean;
   loading: boolean;
   nodeCount: number;
-  tilt25D?: boolean;
   totalNodeCount: number;
   onCenterSelected?: () => void;
   onFitGraph: () => void;
   onOpenHygiene: () => void;
+  onRelayout?: () => void;
   onResetFilters: () => void;
   onResetGraph: () => void;
   onResetView: () => void;
   onToggleLegend: () => void;
-  onToggleTilt25D?: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
 };
 
 const legendItems = [
   { label: 'Windows', color: '#3fd1ff', icon: Monitor },
-  { label: 'iOS', color: '#38bdf8', icon: Smartphone },
+  { label: 'iOS / Mobile', color: '#38bdf8', icon: Smartphone },
   legendItem('user', Users),
   legendItem('directoryRole', ShieldCheck, 'Roles'),
   legendItem('app', AppWindow),
@@ -59,14 +62,14 @@ const legendItems = [
 ];
 
 const edgeLegendItems = [
-  { color: '#fb923c', dash: 'solid', glyph: '→', label: 'Include target' },
-  { color: '#f43f5e', dash: 'short-dash', glyph: '⊘', label: 'Exclude target' },
-  { color: '#e879f9', dash: 'dot-dash', glyph: '+', label: 'Filter include' },
-  { color: '#f472b6', dash: 'dotted', glyph: '−', label: 'Filter exclude' },
-  { color: '#ef4444', dash: 'heavy-solid', glyph: '✕', label: 'CA blocked' },
-  { color: '#f59e0b', dash: 'short-dash', glyph: '◆', label: 'CA report-only' },
-  { color: '#10b981', dash: 'solid', glyph: '✓', label: 'CA granted' },
-  { color: '#fbbf24', dash: 'double-rail', glyph: '⇒', label: 'Primary user' },
+  { color: '#fb923c', dash: 'solid', label: 'Include target' },
+  { color: '#f43f5e', dash: 'short-dash', label: 'Exclude target' },
+  { color: '#e879f9', dash: 'dot-dash', label: 'Filter include' },
+  { color: '#f472b6', dash: 'dotted', label: 'Filter exclude' },
+  { color: '#ef4444', dash: 'heavy-solid', label: 'CA blocked' },
+  { color: '#f59e0b', dash: 'short-dash', label: 'CA report-only' },
+  { color: '#10b981', dash: 'solid', label: 'CA granted' },
+  { color: '#94a3b8', dash: 'dotted', label: 'Deferred batch' },
 ] as const;
 
 function legendItem(type: TenantNodeType, icon: typeof Users, label = tenantTypePresentation[type].label) {
@@ -83,16 +86,17 @@ export function GraphOverlays({
   legendOpen,
   loading,
   nodeCount,
-  tilt25D = false,
   totalNodeCount,
   onCenterSelected,
   onFitGraph,
   onOpenHygiene,
+  onRelayout,
   onResetFilters,
   onResetGraph,
   onResetView,
   onToggleLegend,
-  onToggleTilt25D,
+  onZoomIn,
+  onZoomOut,
 }: GraphOverlaysProps) {
   const alertTotal = hygieneCriticalCount + hygieneWarningCount;
 
@@ -139,14 +143,36 @@ export function GraphOverlays({
         {leftStackTop}
         {legendOpen && <GraphLegend />}
         <div className="graph-mini-controls" role="toolbar" aria-label="Canvas camera controls">
-          <button type="button" title="Fit graph" aria-label="Fit graph" onClick={onFitGraph}>
+          <button type="button" title="Fit graph (F / 0)" aria-label="Fit graph" onClick={onFitGraph}>
             <Maximize2 size={15} aria-hidden="true" />
             <span className="mini-control-label">Fit</span>
           </button>
-          <button type="button" title="Reset view" aria-label="Reset view" onClick={onResetView}>
-            <RotateCcw size={15} aria-hidden="true" />
-            <span className="mini-control-label">Reset View</span>
-          </button>
+          {onZoomIn && (
+            <button type="button" title="Zoom in (+)" aria-label="Zoom in" onClick={onZoomIn}>
+              <Plus size={15} aria-hidden="true" />
+            </button>
+          )}
+          {onZoomOut && (
+            <button type="button" title="Zoom out (-)" aria-label="Zoom out" onClick={onZoomOut}>
+              <Minus size={15} aria-hidden="true" />
+            </button>
+          )}
+          {onRelayout ? (
+            <button
+              type="button"
+              title="Unpin and re-layout graph"
+              aria-label="Re-layout graph"
+              onClick={onRelayout}
+            >
+              <Shuffle size={15} aria-hidden="true" />
+              <span className="mini-control-label">Relayout</span>
+            </button>
+          ) : (
+            <button type="button" title="Reset view (R)" aria-label="Reset view" onClick={onResetView}>
+              <RotateCcw size={15} aria-hidden="true" />
+              <span className="mini-control-label">Reset View</span>
+            </button>
+          )}
           <button
             type="button"
             title="Reset to signed-in user"
@@ -155,30 +181,17 @@ export function GraphOverlays({
             disabled={loading}
           >
             <RefreshCw size={15} aria-hidden="true" />
-            <span className="mini-control-label">Reset Graph</span>
+            <span className="mini-control-label">Reset</span>
           </button>
-          {onToggleTilt25D && (
-            <button
-              type="button"
-              className={tilt25D ? 'active' : ''}
-              aria-pressed={tilt25D}
-              aria-label="Toggle 2D or 2.5D projection"
-              title="Toggle 2D top-down or 2.5D angled orthographic projection"
-              onClick={onToggleTilt25D}
-            >
-              <Layers size={15} aria-hidden="true" />
-              <span className="mini-control-label">{tilt25D ? '2.5D' : '2D'}</span>
-            </button>
-          )}
           {canCenterSelected && onCenterSelected && (
             <button
               type="button"
-              aria-label="Anchor hop rings on selected object"
-              title="Re-center hop rings on the selected object"
+              aria-label="Focus graph on selected object"
+              title="Make selected object the focus node"
               onClick={onCenterSelected}
             >
               <Crosshair size={15} aria-hidden="true" />
-              <span className="mini-control-label">Anchor</span>
+              <span className="mini-control-label">Focus</span>
             </button>
           )}
           <button
@@ -203,11 +216,31 @@ function GraphLegend() {
     <div className="graph-legend-group" aria-label="Graph legend">
       <div className="graph-legend">
         {legendItems.map(({ label, color, icon: Icon }) => (
-          <span key={label}>
-            <Icon size={14} style={{ color }} aria-hidden="true" />
+          <span key={label} className="graph-legend-node-item">
+            <span className="legend-node-circle" style={{ color }} aria-hidden="true">
+              <Icon size={11} />
+            </span>
             {label}
           </span>
         ))}
+      </div>
+      <div className="graph-state-legend" aria-label="Node state encodings">
+        <span className="graph-edge-legend-item">
+          <span className="legend-ring legend-ring-focus" aria-hidden="true" />
+          Focus object
+        </span>
+        <span className="graph-edge-legend-item">
+          <span className="legend-ring legend-ring-hollow" aria-hidden="true" />
+          Report-only / Built-in
+        </span>
+        <span className="graph-edge-legend-item">
+          <span className="legend-ring legend-ring-noncompliant" aria-hidden="true" />
+          Noncompliant device
+        </span>
+        <span className="graph-edge-legend-item">
+          <span className="legend-agg-pill" aria-hidden="true">+N</span>
+          Expandable batch
+        </span>
       </div>
       <div className="graph-edge-legend" aria-label="Relationship encodings">
         {edgeLegendItems.map((item) => (
@@ -217,9 +250,6 @@ function GraphLegend() {
               className={`edge-swatch edge-swatch-${item.dash}`}
               style={{ color: item.color }}
             />
-            <span aria-hidden="true" className="edge-glyph-chip" style={{ color: item.color }}>
-              {item.glyph}
-            </span>
             {item.label}
           </span>
         ))}
