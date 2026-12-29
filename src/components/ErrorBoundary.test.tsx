@@ -81,21 +81,21 @@ describe('initializeMsalAccount', () => {
     expect(setActiveAccount).toHaveBeenCalledWith(redirectAccount);
   });
 
-  it('returns an actionable failure message when handleRedirectPromise rejects', async () => {
+  it('logs recoverable handleRedirectPromise rejections without blocking sign-in bootstrap', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const cachedAccount = { homeAccountId: 'acct-cached', username: 'mark@lumon.example' } as AccountInfo;
+    const setActiveAccount = vi.fn();
 
     const result = await initializeMsalAccount({
       initialize: vi.fn().mockResolvedValue(undefined),
-      handleRedirectPromise: vi.fn().mockRejectedValue(new Error('interaction_in_progress')),
-      getAllAccounts: () => [],
+      handleRedirectPromise: vi.fn().mockRejectedValue(new Error('access_denied')),
+      getAllAccounts: () => [cachedAccount],
       getActiveAccount: () => null,
-      setActiveAccount: vi.fn(),
+      setActiveAccount,
     });
 
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.message).toContain('interaction_in_progress');
-    }
+    expect(result).toEqual({ ok: true });
+    expect(setActiveAccount).toHaveBeenCalledWith(cachedAccount);
     expect(errorSpy).toHaveBeenCalledOnce();
   });
 

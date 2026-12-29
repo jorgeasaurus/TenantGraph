@@ -18,9 +18,13 @@ export async function initializeMsalAccount(
   try {
     await msalInstance.initialize();
 
-    const redirectResult = await msalInstance.handleRedirectPromise();
-    if (redirectResult?.account) {
-      msalInstance.setActiveAccount(redirectResult.account);
+    try {
+      const redirectResult = await msalInstance.handleRedirectPromise();
+      if (redirectResult?.account) {
+        msalInstance.setActiveAccount(redirectResult.account);
+      }
+    } catch (redirectError) {
+      console.error('Tenant Graph MSAL redirect handling failed:', redirectError);
     }
 
     const existingAccount = msalInstance.getAllAccounts()[0];
