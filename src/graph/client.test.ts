@@ -114,7 +114,110 @@ describe('createGraphClient resilience and security', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
-    expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+    const passedSignal = fetchSpy.mock.calls[0]?.[1]?.signal;
+    expect(passedSignal).toBeInstanceOf(AbortSignal);
+    expect(passedSignal?.aborted).toBe(true);
+  });
+
+  it('retries 429 and 503 responses in getDataUrl honoring Retry-After and returns raster data URL', async () => {
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    const pngBytes = new Uint8Array([137, 80, 78, 71]);
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response('Throttled', {
+          status: 429,
+          headers: { 'Retry-After': '1' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response('Unavailable', {
+          status: 503,
+          headers: { 'Retry-After': '2' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(pngBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        }),
+      );
+
+    const client = createGraphClient(async () => 'token', { sleep });
+    const dataUrl = await client.getDataUrl('/users/u1/photos/48x48/$value');
+
+    expect(dataUrl).toBe(`data:image/png;base64,${globalThis.btoa(String.fromCharCode(...pngBytes))}`);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(sleep).toHaveBeenNthCalledWith(1, 1000, undefined);
+    expect(sleep).toHaveBeenNthCalledWith(2, 2000, undefined);
+  });
+
+  it('rejects non-raster MIME types such as image/svg+xml in getDataUrl', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+        status: 200,
+        headers: { 'Content-Type': 'image/svg+xml' },
+      }),
+    );
+
+    const client = createGraphClient(async () => 'token');
+    await expect(client.getDataUrl('/users/u1/photos/48x48/$value')).rejects.toMatchObject({
+      name: 'GraphError',
+      code: 'UnsupportedMediaType',
+    });
+  });
+
+  it('attaches an AbortSignal timeout to every Graph fetch and aborts stalled requests', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init?.signal;
+          if (!signal) {
+            reject(new Error('Expected AbortSignal'));
+            return;
+          }
+          signal.addEventListener(
+            'abort',
+            () => {
+              reject(signal.reason ?? new DOMException('Timed out', 'TimeoutError'));
+            },
+            { once: true },
+          );
+        }),
+    );
+
+    const client = createGraphClient(async () => 'token', { timeoutMs: 20 });
+
+    await expect(client.getPage('/users')).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('bounds concurrent in-flight Graph requests to maxConcurrent', async () => {
+    let active = 0;
+    let peak = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      active -= 1;
+      return new Response(JSON.stringify({ value: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const client = createGraphClient(async () => 'token', { maxConcurrent: 2 });
+    await Promise.all([
+      client.getPage('/users'),
+      client.getPage('/groups'),
+      client.getPage('/directoryRoles'),
+      client.getPage('/deviceManagement/managedDevices'),
+      client.getPage('/deviceAppManagement/mobileApps'),
+    ]);
+
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(peak).toBe(2);
   });
 
   it('clamps Retry-After header delays safely and falls back to exponential backoff', () => {

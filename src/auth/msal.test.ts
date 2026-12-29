@@ -7,6 +7,7 @@ import {
   loginRequest,
   missingRequiredEnvVars,
   msalAuthority,
+  resolveAdminConsentUrl,
   shouldRedirectToConfiguredOrigin,
   signInLogScopes,
   tenantGraphAppScopes,
@@ -62,6 +63,37 @@ describe('createAdminConsentUrl', () => {
 
   it('does not emit an admin-consent URL until client and redirect are configured', () => {
     expect(createAdminConsentUrl({ clientId: 'client-id' })).toBe('');
+  });
+});
+
+describe('resolveAdminConsentUrl', () => {
+  it('uses the active runtime origin on Vercel preview and local dev hosts instead of static production URI', () => {
+    const previewOrigin = 'https://tenant-graph-git-audit-jorgeasaurus-projects.vercel.app';
+    const previewConsent = new URL(
+      resolveAdminConsentUrl(previewOrigin, 'preview', {
+        clientId: 'client-id',
+        configuredUri: 'https://tenantgraph.com',
+      }),
+    );
+    expect(previewConsent.searchParams.get('redirect_uri')).toBe(previewOrigin);
+
+    const localConsent = new URL(
+      resolveAdminConsentUrl('http://localhost:5173', undefined, {
+        clientId: 'client-id',
+        configuredUri: 'https://tenantgraph.com',
+      }),
+    );
+    expect(localConsent.searchParams.get('redirect_uri')).toBe('http://localhost:5173');
+  });
+
+  it('keeps the canonical configured redirect URI on production and canonical aliases', () => {
+    const wwwConsent = new URL(
+      resolveAdminConsentUrl('https://www.tenantgraph.com', 'production', {
+        clientId: 'client-id',
+        configuredUri: 'https://tenantgraph.com',
+      }),
+    );
+    expect(wwwConsent.searchParams.get('redirect_uri')).toBe('https://tenantgraph.com');
   });
 });
 

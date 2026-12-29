@@ -33,7 +33,7 @@ body:
       options:
         - Sign-in / MSAL
         - Microsoft Graph data
-        - Three.js graph
+        - SVG graph canvas
         - Sidebar / details
         - Conditional Access sign-ins
         - Sample tenant

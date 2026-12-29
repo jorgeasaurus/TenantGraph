@@ -1,7 +1,8 @@
-import type { AccountInfo } from '@azure/msal-browser';
+import type { AccountInfo, AuthenticationResult } from '@azure/msal-browser';
 
 export type MsalBootstrapInstance = {
   initialize: () => Promise<void>;
+  handleRedirectPromise: () => Promise<AuthenticationResult | null>;
   getAllAccounts: () => AccountInfo[];
   getActiveAccount: () => AccountInfo | null;
   setActiveAccount: (account: AccountInfo | null) => void;
@@ -16,6 +17,11 @@ export async function initializeMsalAccount(
 ): Promise<MsalBootstrapResult> {
   try {
     await msalInstance.initialize();
+
+    const redirectResult = await msalInstance.handleRedirectPromise();
+    if (redirectResult?.account) {
+      msalInstance.setActiveAccount(redirectResult.account);
+    }
 
     const existingAccount = msalInstance.getAllAccounts()[0];
     if (existingAccount && !msalInstance.getActiveAccount()) {

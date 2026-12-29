@@ -37,19 +37,66 @@ describe('ErrorBoundary and AppFallbackScreen', () => {
 });
 
 describe('initializeMsalAccount', () => {
-  it('activates the first cached account when none is active', async () => {
+  it('calls handleRedirectPromise after initialize and activates the first cached account when none is active', async () => {
     const account = { homeAccountId: 'acct-1', username: 'mark@lumon.example' } as AccountInfo;
+    const callOrder: string[] = [];
     const setActiveAccount = vi.fn();
 
     const result = await initializeMsalAccount({
-      initialize: vi.fn().mockResolvedValue(undefined),
+      initialize: vi.fn(async () => {
+        callOrder.push('initialize');
+      }),
+      handleRedirectPromise: vi.fn(async () => {
+        callOrder.push('handleRedirectPromise');
+        return null;
+      }),
       getAllAccounts: () => [account],
       getActiveAccount: () => null,
       setActiveAccount,
     });
 
     expect(result).toEqual({ ok: true });
+    expect(callOrder).toEqual(['initialize', 'handleRedirectPromise']);
     expect(setActiveAccount).toHaveBeenCalledWith(account);
+  });
+
+  it('activates the account returned by handleRedirectPromise when present', async () => {
+    const redirectAccount = { homeAccountId: 'acct-redirect', username: 'helly@lumon.example' } as AccountInfo;
+    const cachedAccount = { homeAccountId: 'acct-cached', username: 'mark@lumon.example' } as AccountInfo;
+    let activeAccount: AccountInfo | null = null;
+    const setActiveAccount = vi.fn((account: AccountInfo | null) => {
+      activeAccount = account;
+    });
+
+    const result = await initializeMsalAccount({
+      initialize: vi.fn().mockResolvedValue(undefined),
+      handleRedirectPromise: vi.fn().mockResolvedValue({ account: redirectAccount } as never),
+      getAllAccounts: () => [cachedAccount],
+      getActiveAccount: () => activeAccount,
+      setActiveAccount,
+    });
+
+    expect(result).toEqual({ ok: true });
+    expect(setActiveAccount).toHaveBeenCalledTimes(1);
+    expect(setActiveAccount).toHaveBeenCalledWith(redirectAccount);
+  });
+
+  it('returns an actionable failure message when handleRedirectPromise rejects', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const result = await initializeMsalAccount({
+      initialize: vi.fn().mockResolvedValue(undefined),
+      handleRedirectPromise: vi.fn().mockRejectedValue(new Error('interaction_in_progress')),
+      getAllAccounts: () => [],
+      getActiveAccount: () => null,
+      setActiveAccount: vi.fn(),
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.message).toContain('interaction_in_progress');
+    }
+    expect(errorSpy).toHaveBeenCalledOnce();
   });
 
   it('returns an actionable failure message instead of throwing when MSAL init rejects', async () => {
@@ -57,6 +104,7 @@ describe('initializeMsalAccount', () => {
 
     const result = await initializeMsalAccount({
       initialize: vi.fn().mockRejectedValue(new Error('sessionStorage is unavailable')),
+      handleRedirectPromise: vi.fn().mockResolvedValue(null),
       getAllAccounts: () => [],
       getActiveAccount: () => null,
       setActiveAccount: vi.fn(),

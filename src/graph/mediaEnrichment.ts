@@ -1,18 +1,17 @@
 import type { TenantGraph, TenantGraphResult, TenantNode } from '../models/tenantGraph';
 import { nodeApiId } from '../utils/graphUtils';
-import { mobileAppToNode, type GraphObject } from './adapters';
-import type { GraphClient, GraphVersion } from './client';
+import type { GraphClient } from './client';
 
 type MediaSpec = {
+  concurrency: number;
   fetch: (client: GraphClient, node: TenantNode) => Promise<string | undefined>;
   limit: number;
   matches: (node: TenantNode) => boolean;
 };
 
-const mobileAppIconSelect = '$select=id,largeIcon';
-const mobileAppIconLimit = 24;
 const userPhotoSize = '48x48';
 const userPhotoLimit = 32;
+const userPhotoConcurrency = 6;
 
 export async function hydrateResultMedia(
   client: GraphClient,
@@ -25,27 +24,12 @@ export async function hydrateResultMedia(
 }
 
 async function hydrateGraphMedia(client: GraphClient, graph: TenantGraph): Promise<TenantGraph> {
-  const withAppIcons = await hydrateNodeMedia(client, graph, mobileAppIconSpec());
-  return hydrateNodeMedia(client, withAppIcons, userPhotoSpec());
-}
-
-function mobileAppIconSpec(version: GraphVersion = 'v1.0'): MediaSpec {
-  return {
-    limit: mobileAppIconLimit,
-    matches: (node) => node.type === 'app' && !node.iconDataUrl && !nodeApiId(node).startsWith('detected-'),
-    fetch: async (client, node) => {
-      const app = await client.get<GraphObject>(
-        `/deviceAppManagement/mobileApps/${encodeURIComponent(nodeApiId(node))}?${mobileAppIconSelect}`,
-        undefined,
-        version,
-      );
-      return mobileAppToNode(app).iconDataUrl;
-    },
-  };
+  return hydrateNodeMedia(client, graph, userPhotoSpec());
 }
 
 function userPhotoSpec(): MediaSpec {
   return {
+    concurrency: userPhotoConcurrency,
     limit: userPhotoLimit,
     matches: (node) => node.type === 'user' && !node.iconDataUrl,
     fetch: async (client, node) => {
@@ -67,19 +51,26 @@ async function hydrateNodeMedia(
     return graph;
   }
 
-  const hydratedMedia = await Promise.allSettled(
-    nodes.map(async (node) => {
-      const media = await spec.fetch(client, node);
-      return media ? ([node.id, media] as const) : undefined;
+  const mediaByNodeId = new Map<string, string>();
+  const workerCount = Math.min(Math.max(1, spec.concurrency), nodes.length);
+  let nextIndex = 0;
+
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < nodes.length) {
+        const node = nodes[nextIndex];
+        nextIndex += 1;
+        try {
+          const media = await spec.fetch(client, node);
+          if (media) {
+            mediaByNodeId.set(node.id, media);
+          }
+        } catch {
+          // Optional media hydration failures must never fail graph loading.
+        }
+      }
     }),
   );
-  const mediaByNodeId = new Map<string, string>();
-
-  for (const result of hydratedMedia) {
-    if (result.status === 'fulfilled' && result.value) {
-      mediaByNodeId.set(result.value[0], result.value[1]);
-    }
-  }
 
   if (mediaByNodeId.size === 0) {
     return graph;
