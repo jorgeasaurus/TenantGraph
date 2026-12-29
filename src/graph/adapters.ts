@@ -455,23 +455,31 @@ function compactMetadata(
   ) as Record<string, string | number | boolean>;
 }
 
+const ALLOWED_RASTER_IMAGE_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
 function mimeContentDataUrl(value: unknown): string | undefined {
   if (!value || typeof value !== 'object') {
     return undefined;
   }
 
   const mimeContent = value as GraphObject;
-  const content = text(mimeContent, 'value');
-  if (!content?.trim()) {
+  const content = text(mimeContent, 'value')?.trim();
+  if (!content) {
     return undefined;
   }
 
-  const mimeType = text(mimeContent, 'type') ?? 'image/png';
-  if (!mimeType.startsWith('image/')) {
+  const rawMimeType = text(mimeContent, 'type') ?? 'image/png';
+  const normalizedMimeType = rawMimeType.trim().toLowerCase();
+  if (!ALLOWED_RASTER_IMAGE_MIME_TYPES.has(normalizedMimeType)) {
     return undefined;
   }
 
-  return `data:${mimeType};base64,${content}`;
+  return `data:${normalizedMimeType};base64,${content}`;
 }
 
 function mobileAppRawWithoutIconContent(app: GraphObject): GraphObject {

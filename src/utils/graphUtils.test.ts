@@ -302,20 +302,13 @@ describe('graph utils', () => {
     ).toBeUndefined();
   });
 
-  it('searches mobile apps with a safe list query and hydrates icons separately', async () => {
+  it('searches mobile apps with a safe list query without dead per-app icon fetches', async () => {
     const requestedPagedPaths: string[] = [];
     const requestedGetPaths: string[] = [];
     const client = mockGraphClient({
       async get<T>(path: string): Promise<T> {
         requestedGetPaths.push(path);
-
-        return {
-          id: 'app-id',
-          largeIcon: {
-            type: 'image/png',
-            value: 'aWNvbg==',
-          },
-        } as T;
+        throw new Error(`Unexpected Graph get call for ${path}`);
       },
       async getPaged<T>(path: string): Promise<T[]> {
         requestedPagedPaths.push(path);
@@ -341,8 +334,9 @@ describe('graph utils', () => {
     expect(requestedPagedPaths).toEqual([
       '/deviceAppManagement/mobileApps?$top=100&$select=id,displayName,publisher',
     ]);
-    expect(requestedGetPaths).toEqual(['/deviceAppManagement/mobileApps/app-id?$select=id,largeIcon']);
-    expect(app?.iconDataUrl).toBe('data:image/png;base64,aWNvbg==');
+    expect(requestedGetPaths).toEqual([]);
+    expect(app?.label).toBe('Company Portal');
+    expect(app?.iconDataUrl).toBeUndefined();
   });
 
   it('loads overview mobile apps with a safe collection query', async () => {
@@ -446,8 +440,10 @@ describe('graph utils', () => {
     expect(user?.iconDataUrl).toBeUndefined();
   });
 
-  it('caps user photo enrichment for larger loaded user sets', async () => {
+  it('caps user photo enrichment and bounds concurrency for larger loaded user sets', async () => {
     const requestedPhotoPaths: string[] = [];
+    let active = 0;
+    let peak = 0;
     const client = mockGraphClient({
       async get<T>(): Promise<T> {
         throw new Error('Unexpected Graph get call');
@@ -460,7 +456,11 @@ describe('graph utils', () => {
         })) as T[];
       },
       async getDataUrl(path: string): Promise<string> {
+        active += 1;
+        peak = Math.max(peak, active);
         requestedPhotoPaths.push(path);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        active -= 1;
         return 'data:image/jpeg;base64,cGhvdG8=';
       },
     });
@@ -469,6 +469,7 @@ describe('graph utils', () => {
 
     expect(result.warnings).toEqual([]);
     expect(requestedPhotoPaths).toHaveLength(32);
+    expect(peak).toBeLessThanOrEqual(6);
     expect(result.graph.nodes.filter((node) => node.iconDataUrl).length).toBe(32);
   });
 
@@ -568,7 +569,7 @@ describe('graph utils', () => {
     );
   });
 
-  it('keeps mobile app search usable when icon hydration fails', async () => {
+  it('does not issue per-app icon hydration requests during mobile app search', async () => {
     const requestedGetPaths: string[] = [];
     const client = mockGraphClient({
       async get<T>(path: string): Promise<T> {
@@ -594,7 +595,7 @@ describe('graph utils', () => {
     const app = result.graph.nodes.find((node) => node.id === 'app:app-id');
 
     expect(result.warnings).toEqual([]);
-    expect(requestedGetPaths).toEqual(['/deviceAppManagement/mobileApps/app-id?$select=id,largeIcon']);
+    expect(requestedGetPaths).toEqual([]);
     expect(app?.label).toBe('Company Portal');
     expect(app?.iconDataUrl).toBeUndefined();
   });

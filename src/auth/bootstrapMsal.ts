@@ -1,7 +1,8 @@
-import type { AccountInfo } from '@azure/msal-browser';
+import type { AccountInfo, AuthenticationResult } from '@azure/msal-browser';
 
 export type MsalBootstrapInstance = {
   initialize: () => Promise<void>;
+  handleRedirectPromise: () => Promise<AuthenticationResult | null>;
   getAllAccounts: () => AccountInfo[];
   getActiveAccount: () => AccountInfo | null;
   setActiveAccount: (account: AccountInfo | null) => void;
@@ -16,6 +17,15 @@ export async function initializeMsalAccount(
 ): Promise<MsalBootstrapResult> {
   try {
     await msalInstance.initialize();
+
+    try {
+      const redirectResult = await msalInstance.handleRedirectPromise();
+      if (redirectResult?.account) {
+        msalInstance.setActiveAccount(redirectResult.account);
+      }
+    } catch (redirectError) {
+      console.error('Tenant Graph MSAL redirect handling failed:', redirectError);
+    }
 
     const existingAccount = msalInstance.getAllAccounts()[0];
     if (existingAccount && !msalInstance.getActiveAccount()) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignmentsToGraph } from './adapters';
+import { assignmentsToGraph, mobileAppToNode } from './adapters';
 import { mergeTenantGraphs } from '../utils/graphUtils';
 
 describe('assignment adapter inclusion, exclusion, and filter-mode semantics', () => {
@@ -172,5 +172,43 @@ describe('assignment adapter inclusion, exclusion, and filter-mode semantics', (
       label: 'Target',
       metadata: { targetMode: 'include', filterMode: 'exclude' },
     });
+  });
+});
+
+describe('mobileAppToNode raster MIME allowlist', () => {
+  it.each(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'IMAGE/PNG'])(
+    'accepts allowed raster MIME type %s',
+    (mimeType) => {
+      const node = mobileAppToNode({
+        id: 'app-raster',
+        displayName: 'Raster App',
+        largeIcon: {
+          type: mimeType,
+          value: 'aWNvbg==',
+        },
+      });
+
+      expect(node.iconDataUrl).toBe(`data:${mimeType.toLowerCase()};base64,aWNvbg==`);
+    },
+  );
+
+  it.each([
+    'image/svg+xml',
+    'image/svg+xml;charset=utf-8',
+    'image/png;charset=utf-8',
+    'image/x-icon',
+    'text/html',
+    'application/octet-stream',
+  ])('rejects disallowed or parameterized MIME type %s', (mimeType) => {
+    const node = mobileAppToNode({
+      id: 'app-blocked',
+      displayName: 'Blocked Icon App',
+      largeIcon: {
+        type: mimeType,
+        value: 'aWNvbg==',
+      },
+    });
+
+    expect(node.iconDataUrl).toBeUndefined();
   });
 });

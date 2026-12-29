@@ -308,7 +308,7 @@ function SignInDetail({
         className="entra-link"
         href="https://entra.microsoft.com/#view/Microsoft_AAD_IAM/ActiveDirectoryMenuBlade/~/SignIns"
         target="_blank"
-        rel="noreferrer"
+        rel="noopener noreferrer"
       >
         <ExternalLink size={13} aria-hidden="true" />
         Open Sign-In Logs in Entra

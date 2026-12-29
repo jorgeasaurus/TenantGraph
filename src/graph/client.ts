@@ -4,6 +4,14 @@ const TRUSTED_GRAPH_ORIGIN = 'https://graph.microsoft.com';
 const MAX_TRANSIENT_RETRIES = 2;
 const MAX_RETRY_DELAY_MS = 10_000;
 const BASE_RETRY_DELAY_MS = 250;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_MAX_CONCURRENT_REQUESTS = 8;
+const ALLOWED_MEDIA_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
 
 export type GraphVersion = 'v1.0' | 'beta';
 export type TokenProvider = (scopes?: string[]) => Promise<string>;
@@ -16,10 +24,13 @@ export type GraphPage<T> = {
 export type GraphRequestOptions = {
   headers?: Record<string, string>;
   signal?: AbortSignal;
+  timeoutMs?: number;
 };
 
 export type GraphClientOptions = {
+  maxConcurrent?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  timeoutMs?: number;
 };
 
 export class GraphError extends Error {
@@ -38,6 +49,66 @@ export type GraphClient = ReturnType<typeof createGraphClient>;
 
 export function createGraphClient(getToken: TokenProvider, clientOptions: GraphClientOptions = {}) {
   const sleep = clientOptions.sleep ?? sleepWithAbort;
+  const defaultTimeoutMs = clientOptions.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const runWithConcurrencyLimit = createConcurrencyLimiter(
+    clientOptions.maxConcurrent ?? DEFAULT_MAX_CONCURRENT_REQUESTS,
+  );
+
+  async function executeWithRetry<T>(
+    path: string,
+    scopes: string[],
+    version: GraphVersion,
+    headers: Record<string, string>,
+    options: GraphRequestOptions,
+    parseResponse: (response: Response) => Promise<T>,
+  ): Promise<T> {
+    const url = toGraphUrl(path, version);
+    throwIfAborted(options.signal);
+    const token = await getToken(scopes);
+    const requestTimeoutMs = options.timeoutMs ?? defaultTimeoutMs;
+
+    for (let attempt = 0; ; attempt += 1) {
+      throwIfAborted(options.signal);
+      let retryDelay: number | null = null;
+
+      const outcome = await runWithConcurrencyLimit(options.signal, async () => {
+        throwIfAborted(options.signal);
+        const { signal, cleanup } = createAttemptSignal(options.signal, requestTimeoutMs);
+
+        try {
+          const response = await fetch(url, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              ...headers,
+            },
+            signal,
+          });
+
+          if (response.ok) {
+            return { ok: true as const, value: await parseResponse(response) };
+          }
+
+          if (isRetryableStatus(response.status) && attempt < MAX_TRANSIENT_RETRIES) {
+            retryDelay = retryDelayMs(response.headers.get('retry-after'), attempt);
+            void response.body?.cancel?.().catch(() => undefined);
+            return { ok: false as const };
+          }
+
+          throw await graphErrorFromResponse(response);
+        } finally {
+          cleanup();
+        }
+      });
+
+      if (outcome.ok) {
+        return outcome.value;
+      }
+
+      if (retryDelay !== null) {
+        await sleep(retryDelay, options.signal);
+      }
+    }
+  }
 
   async function request<T>(
     path: string,
@@ -45,34 +116,17 @@ export function createGraphClient(getToken: TokenProvider, clientOptions: GraphC
     version: GraphVersion = 'v1.0',
     options: GraphRequestOptions = {},
   ): Promise<T> {
-    const url = toGraphUrl(path, version);
-    throwIfAborted(options.signal);
-    const token = await getToken(scopes);
-
-    for (let attempt = 0; ; attempt += 1) {
-      throwIfAborted(options.signal);
-      const response = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: 'application/json',
-          ...options.headers,
-        },
-        signal: options.signal,
-      });
-
-      if (response.ok) {
-        return (await response.json()) as T;
-      }
-
-      if (isRetryableStatus(response.status) && attempt < MAX_TRANSIENT_RETRIES) {
-        const delayMs = retryDelayMs(response.headers.get('retry-after'), attempt);
-        void response.body?.cancel?.().catch(() => undefined);
-        await sleep(delayMs, options.signal);
-        continue;
-      }
-
-      throw await graphErrorFromResponse(response);
-    }
+    return executeWithRetry<T>(
+      path,
+      scopes,
+      version,
+      {
+        Accept: 'application/json',
+        ...options.headers,
+      },
+      options,
+      async (response) => (await response.json()) as T,
+    );
   }
 
   return {
@@ -111,22 +165,17 @@ export function createGraphClient(getToken: TokenProvider, clientOptions: GraphC
       version: GraphVersion = 'v1.0',
       options: GraphRequestOptions = {},
     ): Promise<string> {
-      const url = toGraphUrl(path, version);
-      throwIfAborted(options.signal);
-      const token = await getToken(scopes);
-      const response = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${token}`,
+      return executeWithRetry<string>(
+        path,
+        scopes,
+        version,
+        {
           Accept: 'image/*',
+          ...options.headers,
         },
-        signal: options.signal,
-      });
-
-      if (!response.ok) {
-        throw await graphErrorFromResponse(response);
-      }
-
-      return blobToDataUrl(await response.blob(), response.headers.get('content-type'));
+        options,
+        async (response) => blobToDataUrl(await response.blob(), response.headers.get('content-type')),
+      );
     },
   };
 }
@@ -191,6 +240,94 @@ export function retryDelayMs(retryAfterHeader: string | null, attempt: number): 
   return fallback;
 }
 
+function createAttemptSignal(
+  callerSignal: AbortSignal | undefined,
+  timeoutMs: number,
+): { signal: AbortSignal; cleanup: () => void } {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!callerSignal) {
+    return { signal: timeoutSignal, cleanup: () => undefined };
+  }
+  if (typeof AbortSignal.any === 'function') {
+    return {
+      signal: AbortSignal.any([callerSignal, timeoutSignal]),
+      cleanup: () => undefined,
+    };
+  }
+
+  const controller = new AbortController();
+  const forward = (source: AbortSignal) => {
+    if (!controller.signal.aborted) {
+      controller.abort(source.reason);
+    }
+  };
+  const onCallerAbort = () => forward(callerSignal);
+  const onTimeout = () => forward(timeoutSignal);
+
+  if (callerSignal.aborted) {
+    forward(callerSignal);
+  } else {
+    callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    timeoutSignal.addEventListener('abort', onTimeout, { once: true });
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+      timeoutSignal.removeEventListener('abort', onTimeout);
+    },
+  };
+}
+
+function createConcurrencyLimiter(maxConcurrent: number) {
+  const limit = Math.max(1, Math.floor(maxConcurrent));
+  let active = 0;
+  const queue: Array<() => void> = [];
+
+  const acquire = (signal?: AbortSignal): Promise<void> => {
+    throwIfAborted(signal);
+    if (active < limit) {
+      active += 1;
+      return Promise.resolve();
+    }
+
+    return new Promise<void>((resolve, reject) => {
+      const entry = () => {
+        signal?.removeEventListener('abort', onAbort);
+        active += 1;
+        resolve();
+      };
+      const onAbort = () => {
+        const index = queue.indexOf(entry);
+        if (index >= 0) {
+          queue.splice(index, 1);
+        }
+        reject(createAbortError());
+      };
+      queue.push(entry);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  };
+
+  const release = () => {
+    active = Math.max(0, active - 1);
+    const next = queue.shift();
+    if (next) {
+      next();
+    }
+  };
+
+  return async <T>(signal: AbortSignal | undefined, task: () => Promise<T>): Promise<T> => {
+    await acquire(signal);
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  };
+}
+
 function createAbortError(): Error {
   return new DOMException('The operation was aborted.', 'AbortError');
 }
@@ -241,15 +378,21 @@ async function graphErrorFromResponse(response: Response): Promise<GraphError> {
 }
 
 async function blobToDataUrl(blob: Blob, contentType: string | null): Promise<string> {
-  const typedBlob = contentType && contentType !== blob.type ? new Blob([blob], { type: contentType }) : blob;
+  const rawType = (contentType ?? blob.type).split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!ALLOWED_MEDIA_MIME_TYPES.has(rawType)) {
+    throw new GraphError(
+      0,
+      `Unsupported Microsoft Graph media MIME type (${rawType || 'unknown'}).`,
+      'UnsupportedMediaType',
+    );
+  }
 
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error ?? new Error('Unable to read Microsoft Graph media.'));
-    reader.onload = () =>
-      typeof reader.result === 'string'
-        ? resolve(reader.result)
-        : reject(new Error('Microsoft Graph media was not readable.'));
-    reader.readAsDataURL(typedBlob);
-  });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return `data:${rawType};base64,${globalThis.btoa(binary)}`;
 }

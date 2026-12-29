@@ -90,19 +90,26 @@ export function shouldRedirectToConfiguredOrigin(
 export function resolveRuntimeRedirectUri(
   currentOrigin?: string,
   deploymentEnv: string | undefined = vercelDeploymentEnv,
+  configuredUri: string = configuredRedirectUri,
 ): string {
-  if (!configuredRedirectUri) {
+  if (!configuredUri) {
     return currentOrigin ?? '';
+  }
+  let configuredOrigin = '';
+  try {
+    configuredOrigin = new URL(configuredUri).origin;
+  } catch {
+    return currentOrigin ?? configuredUri;
   }
   if (
     currentOrigin &&
-    configuredRedirectOrigin &&
-    currentOrigin !== configuredRedirectOrigin &&
-    !shouldRedirectToConfiguredOrigin(currentOrigin, configuredRedirectOrigin, deploymentEnv)
+    configuredOrigin &&
+    currentOrigin !== configuredOrigin &&
+    !shouldRedirectToConfiguredOrigin(currentOrigin, configuredOrigin, deploymentEnv)
   ) {
     return currentOrigin;
   }
-  return configuredRedirectUri;
+  return configuredUri;
 }
 
 export const graphReadScopes = [...graphPermissions.graphReadScopes];
@@ -142,10 +149,21 @@ export function createAdminConsentUrl(source: {
   return url.toString();
 }
 
-export const adminConsentUrl = createAdminConsentUrl({
-  clientId: env.VITE_AAD_CLIENT_ID,
-  redirectUri: configuredRedirectUri,
-});
+export function resolveAdminConsentUrl(
+  currentOrigin: string | undefined = typeof window !== 'undefined' ? window.location.origin : undefined,
+  deploymentEnv: string | undefined = vercelDeploymentEnv,
+  source: {
+    clientId?: string;
+    configuredUri?: string;
+  } = {},
+): string {
+  return createAdminConsentUrl({
+    clientId: source.clientId ?? env.VITE_AAD_CLIENT_ID,
+    redirectUri: resolveRuntimeRedirectUri(currentOrigin, deploymentEnv, source.configuredUri),
+  });
+}
+
+export const adminConsentUrl = resolveAdminConsentUrl();
 
 export function createMsalConfig(): Configuration {
   const currentOrigin = typeof window !== 'undefined' ? window.location.origin : undefined;
